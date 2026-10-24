@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { SeriesSummary } from "@/lib/types";
+import { formatDate, formatMonth } from "@/lib/format";
 
 export interface HistoryRow {
   obs_date: string;
@@ -20,22 +21,8 @@ const MAX_SLIDER_STEPS = 400;
 const numberFormat = new Intl.NumberFormat("es-CL", {
   maximumFractionDigits: 2,
 });
-const dateFormat = new Intl.DateTimeFormat("es", {
-  day: "2-digit",
-  month: "short",
-  year: "numeric",
-});
-const monthFormat = new Intl.DateTimeFormat("es", {
-  month: "short",
-  year: "numeric",
-});
-
 function formatNumber(value: number): string {
   return numberFormat.format(value);
-}
-
-function formatDate(value: string): string {
-  return dateFormat.format(new Date(`${value.slice(0, 10)}T00:00:00Z`));
 }
 
 function sample<T>(items: T[], max: number): T[] {
@@ -360,7 +347,7 @@ export default function VintageExplorer({
                               : "middle"
                         }
                       >
-                        {monthFormat.format(
+                        {formatMonth(
                           new Date(`${point.date}T00:00:00Z`),
                         )}
                       </text>
