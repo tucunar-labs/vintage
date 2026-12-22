@@ -1,10 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  buildCatalogEmptyMessage,
+  collectCatalogSources,
+  createEmptySeriesFilters,
+  describeActiveSeriesFilters,
   escapeLikePattern,
   filterSeries,
+  formatCatalogCountLabel,
+  formatFrequencyLabel,
   hasSeriesFilters,
   matchesSeriesFilters,
   parseSeriesFilters,
+  VALID_FREQUENCIES,
 } from "@/lib/catalog";
 import type { SeriesSummary } from "@/lib/types";
 
@@ -270,6 +277,119 @@ describe("filterSeries and matchesSeriesFilters", () => {
     expect(matchesSeriesFilters(bare, { q: "bare" })).toBe(true);
     expect(matchesSeriesFilters(bare, { q: "missing" })).toBe(false);
     expect(matchesSeriesFilters(bare, { source: "bcch" })).toBe(false);
+  });
+});
+
+describe("catalog filter UI helpers", () => {
+  it("collects unique sorted sources and ignores missing or blank entries", () => {
+    expect(collectCatalogSources([])).toEqual([]);
+    expect(
+      collectCatalogSources([
+        { source: "INE (vía Banco Central de Chile)" },
+        { source: "  " },
+        { source: null },
+        { source: undefined },
+        { source: "Banco Central de Chile" },
+        { source: "  banco central de chile " },
+        { source: "BCCh" },
+      ]),
+    ).toEqual([
+      "Banco Central de Chile",
+      "BCCh",
+      "INE (vía Banco Central de Chile)",
+    ]);
+  });
+
+  it("formats frequency labels for every valid frequency", () => {
+    const labels = VALID_FREQUENCIES.map((freq) => formatFrequencyLabel(freq));
+    expect(labels).toEqual([
+      "Diaria",
+      "Semanal",
+      "Mensual",
+      "Trimestral",
+      "Anual",
+    ]);
+  });
+
+  it("formats visible result counts including empty and singular catalogs", () => {
+    expect(formatCatalogCountLabel(0, 0)).toBe("0 de 0 series");
+    expect(formatCatalogCountLabel(1, 1)).toBe("1 de 1 serie");
+    expect(formatCatalogCountLabel(2, 4)).toBe("2 de 4 series");
+    expect(formatCatalogCountLabel(10, 4)).toBe("4 de 4 series");
+    expect(formatCatalogCountLabel(-1, -3)).toBe("0 de 0 series");
+  });
+
+  it("describes active filters and ignores whitespace-only values", () => {
+    expect(describeActiveSeriesFilters(createEmptySeriesFilters())).toEqual([]);
+    expect(describeActiveSeriesFilters({ q: "   ", source: "", frequency: null })).toEqual([]);
+    expect(
+      describeActiveSeriesFilters({
+        q: " actividad ",
+        frequency: "monthly",
+        source: " INE ",
+      }),
+    ).toEqual([
+      "búsqueda “actividad”",
+      "frecuencia Mensual",
+      "fuente “INE”",
+    ]);
+  });
+
+  it("builds empty-state messages for empty catalogs, active filters, and resets", () => {
+    expect(buildCatalogEmptyMessage({}, 0)).toBe(
+      "No hay series disponibles en el catálogo.",
+    );
+    expect(
+      buildCatalogEmptyMessage(
+        { q: "cobre", frequency: "quarterly", source: "INE" },
+        CATALOG.length,
+      ),
+    ).toBe(
+      "No se encontraron series para búsqueda “cobre” · frecuencia Trimestral · fuente “INE”.",
+    );
+    expect(buildCatalogEmptyMessage({}, CATALOG.length)).toBe(
+      "No se encontraron series.",
+    );
+
+    const reset = createEmptySeriesFilters();
+    expect(hasSeriesFilters(reset)).toBe(false);
+    expect(filterSeries(CATALOG, reset)).toHaveLength(CATALOG.length);
+  });
+
+  it("handles combined filters and missing metadata safely in UI filtering", () => {
+    const withMissingMetadata = [
+      ...CATALOG,
+      {
+        id: "sin_meta",
+        name: "Serie sin metadata",
+        source: "Fuente Externa",
+        unit: "índice",
+        frequency: "annual" as const,
+        metadata: {},
+        observations: 0,
+        vintages: 0,
+        first_obs: null,
+        last_obs: null,
+        last_published_at: null,
+      },
+    ];
+
+    expect(
+      filterSeries(withMissingMetadata, {
+        source: "Fuente Externa",
+        frequency: "annual",
+        q: "sin metadata",
+      }).map((s) => s.id),
+    ).toEqual(["sin_meta"]);
+
+    expect(
+      filterSeries(withMissingMetadata, {
+        source: "BCCh",
+        frequency: "annual",
+      }),
+    ).toEqual([]);
+
+    expect(filterSeries([], { q: "ipc", frequency: "monthly" })).toEqual([]);
   });
 });
 

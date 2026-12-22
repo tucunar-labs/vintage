@@ -2,10 +2,21 @@
 
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import MultiSeriesComparePanel from "@/components/MultiSeriesComparePanel";
+import {
+  buildCatalogEmptyMessage,
+  collectCatalogSources,
+  createEmptySeriesFilters,
+  filterSeries,
+  formatCatalogCountLabel,
+  formatFrequencyLabel,
+  hasSeriesFilters,
+  type NormalizedSeriesFilters,
+  VALID_FREQUENCIES,
+} from "@/lib/catalog";
 import { compareVintages } from "@/lib/compare";
 import { formatDate, formatMonth } from "@/lib/format";
 import { buildRevisionMatrix } from "@/lib/revisions";
-import type { SeriesSummary } from "@/lib/types";
+import type { Frequency, SeriesSummary } from "@/lib/types";
 
 export interface HistoryRow {
   obs_date: string;
@@ -78,7 +89,9 @@ export default function VintageExplorer({
   const firstWithData = series.find((item) => item.observations > 0);
   const fallbackId = firstWithData?.id ?? series[0]?.id ?? "";
   const [selectedId, setSelectedId] = useState(initialSeriesId || fallbackId);
-  const [query, setQuery] = useState("");
+  const [filters, setFilters] = useState<NormalizedSeriesFilters>(() =>
+    createEmptySeriesFilters(),
+  );
   const [rows, setRows] = useState<HistoryRow[]>(initialRows);
   const skipFirstFetch = useRef(
     initialRows.length > 0 && initialSeriesId.length > 0,
@@ -105,16 +118,28 @@ export default function VintageExplorer({
     setOrigin(window.location.origin);
   }, []);
 
-  const filtered = useMemo(() => {
-    const term = query.trim().toLowerCase();
-    if (!term) return series;
-    return series.filter(
-      (item) =>
-        item.id.includes(term) ||
-        item.name.toLowerCase().includes(term) ||
-        item.source.toLowerCase().includes(term),
-    );
-  }, [series, query]);
+  const sourceOptions = useMemo(() => collectCatalogSources(series), [series]);
+
+  const filtersActive = useMemo(() => hasSeriesFilters(filters), [filters]);
+
+  const filtered = useMemo(
+    () => filterSeries(series, filters),
+    [series, filters],
+  );
+
+  const countLabel = useMemo(
+    () => formatCatalogCountLabel(filtered.length, series.length),
+    [filtered.length, series.length],
+  );
+
+  const emptyMessage = useMemo(
+    () => buildCatalogEmptyMessage(filters, series.length),
+    [filters, series.length],
+  );
+
+  function resetFilters() {
+    setFilters(createEmptySeriesFilters());
+  }
 
   const selected = series.find((item) => item.id === selectedId) ?? null;
 
@@ -378,39 +403,132 @@ export default function VintageExplorer({
           role="tabpanel"
           aria-labelledby="explorer-tab-single"
         >
-          <input
-            className="search"
-            type="search"
-            placeholder="Buscar serie por nombre, id o fuente…"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            aria-label="Buscar series"
-          />
-
-      <div className="series-list">
-        {filtered.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            className="series-item"
-            aria-pressed={item.id === selectedId}
-            onClick={() => {
-              setSelectedId(item.id);
-              setExpandedPeriod(null);
-              setShowAllMatrixRows(false);
-            }}
+          <div
+            className="catalog-filter-bar"
+            role="search"
+            aria-label="Filtrar catálogo de series"
           >
-            <span className="name">{item.name}</span>
-            <span className="meta">
-              {item.id} · {item.frequency} · {item.observations} obs ·{" "}
-              {item.vintages} vintages
-            </span>
-          </button>
-        ))}
-        {filtered.length === 0 ? (
-          <p className="status">No se encontraron series para “{query}”.</p>
-        ) : null}
-      </div>
+            <div className="catalog-filter-controls">
+              <label className="catalog-filter-field catalog-filter-search">
+                <span className="compare-control-label">Buscar</span>
+                <input
+                  className="search catalog-filter-input"
+                  type="search"
+                  placeholder="Nombre, id, fuente o descripción…"
+                  value={filters.q ?? ""}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    setFilters((current) => ({
+                      ...current,
+                      q: value || null,
+                    }));
+                  }}
+                  aria-label="Buscar series"
+                />
+              </label>
+
+              <label className="catalog-filter-field">
+                <span className="compare-control-label">Frecuencia</span>
+                <select
+                  className="catalog-filter-select"
+                  value={filters.frequency ?? ""}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    setFilters((current) => ({
+                      ...current,
+                      frequency: (value || null) as Frequency | null,
+                    }));
+                  }}
+                  aria-label="Filtrar por frecuencia"
+                >
+                  <option value="">Todas</option>
+                  {VALID_FREQUENCIES.map((freq) => (
+                    <option key={freq} value={freq}>
+                      {formatFrequencyLabel(freq)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="catalog-filter-field">
+                <span className="compare-control-label">Fuente</span>
+                <select
+                  className="catalog-filter-select"
+                  value={filters.source ?? ""}
+                  disabled={sourceOptions.length === 0}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    setFilters((current) => ({
+                      ...current,
+                      source: value || null,
+                    }));
+                  }}
+                  aria-label="Filtrar por fuente"
+                >
+                  <option value="">Todas</option>
+                  {sourceOptions.map((source) => (
+                    <option key={source} value={source}>
+                      {source}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            <div className="catalog-filter-meta">
+              <span
+                className="status catalog-filter-count"
+                aria-live="polite"
+              >
+                {countLabel}
+              </span>
+              <button
+                type="button"
+                className="chip-btn"
+                disabled={!filtersActive}
+                onClick={resetFilters}
+              >
+                Limpiar filtros
+              </button>
+            </div>
+          </div>
+
+      {filtered.length > 0 ? (
+        <div className="series-list">
+          {filtered.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className="series-item"
+              aria-pressed={item.id === selectedId}
+              onClick={() => {
+                setSelectedId(item.id);
+                setExpandedPeriod(null);
+                setShowAllMatrixRows(false);
+              }}
+            >
+              <span className="name">{item.name}</span>
+              <span className="meta">
+                {item.id} · {item.frequency} · {item.observations} obs ·{" "}
+                {item.vintages} vintages
+              </span>
+            </button>
+          ))}
+        </div>
+      ) : (
+        <div className="catalog-empty" role="status">
+          <p className="status">{emptyMessage}</p>
+          {filtersActive ? (
+            <button
+              type="button"
+              className="chip-btn"
+              onClick={resetFilters}
+            >
+              Restablecer filtros
+            </button>
+          ) : null}
+        </div>
+      )}
 
       {selected ? (
         <div style={{ marginTop: 20 }}>
