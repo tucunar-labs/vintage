@@ -75,6 +75,7 @@ describe("buildOpenApiSpec", () => {
       "/api/v1/series/{id}/vintages",
       "/api/v1/series/{id}/revisions",
       "/api/v1/series/{id}/export",
+      "/api/v1/compare",
       "/api/mcp",
     ];
     for (const path of requiredPaths) {
@@ -85,6 +86,7 @@ describe("buildOpenApiSpec", () => {
     expect(spec.paths["/api/mcp"]).toHaveProperty("delete");
     expect(spec.paths["/api/v1/series/{id}/revisions"]).toHaveProperty("get");
     expect(spec.paths["/api/v1/series/{id}/export"]).toHaveProperty("get");
+    expect(spec.paths["/api/v1/compare"]).toHaveProperty("get");
   });
 
   it("resolves every internal $ref pointer", () => {
@@ -171,5 +173,6 @@ describe("GET /api/openapi.json", () => {
     expect(body.servers[0]?.url).toBe("https://data.tucunar.cl");
     expect(body.paths["/api/v1/series/{id}/revisions"]).toBeDefined();
     expect(body.paths["/api/v1/series/{id}/export"]).toBeDefined();
+    expect(body.paths["/api/v1/compare"]).toBeDefined();
   });
 });

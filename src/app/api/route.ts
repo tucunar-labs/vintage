@@ -62,6 +62,12 @@ export async function GET() {
       },
       {
         method: "GET",
+        path: "/api/v1/compare",
+        description:
+          "Align and compare 2-5 series point-in-time. Query params: series (comma-separated ids), as_of, from, to, align (union|intersection), normalize (none|index100), limit.",
+      },
+      {
+        method: "GET",
         path: "/api/v1/series/{id}/export",
         description:
           "Bulk download as CSV or JSON attachment. Query params: format (json|csv), as_of, from, to, history, limit, offset.",
