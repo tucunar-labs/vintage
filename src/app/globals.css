@@ -721,3 +721,377 @@ footer ul {
 footer li {
   margin-bottom: 4px;
 }
+
+/* API & MCP Docs --------------------------------------------------------- */
+
+.topbar nav a[aria-current="page"] {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.docs-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 20px;
+}
+
+.docs-examples {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.docs-examples h3 {
+  margin: 0 0 8px;
+  font-size: 0.82rem;
+  font-family: var(--mono);
+  font-weight: 500;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.docs-tool-list {
+  margin: 12px 0 0;
+}
+
+.docs-tag-section {
+  margin-top: 40px;
+}
+
+.docs-tag-head {
+  margin-bottom: 16px;
+}
+
+.docs-tag-head h2 {
+  margin: 0 0 4px;
+  font-size: 1.15rem;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  text-transform: lowercase;
+  font-family: var(--mono);
+}
+
+.docs-tag-head .hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.endpoint-card {
+  margin-bottom: 18px;
+  padding: 22px 24px;
+}
+
+.endpoint-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.endpoint-sig {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.endpoint-path {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.endpoint-id {
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+
+.method-badge {
+  display: inline-block;
+  font-family: var(--mono);
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  padding: 2px 7px;
+  border-radius: 4px;
+  border: 1px solid var(--border-strong);
+  background: var(--panel-2);
+  color: var(--text);
+}
+
+.method-get {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.method-post {
+  color: var(--accent-2);
+  border-color: var(--accent-2);
+  background: transparent;
+}
+
+.method-delete {
+  color: var(--danger);
+  border-color: var(--danger);
+  background: transparent;
+}
+
+.endpoint-summary {
+  margin: 0 0 6px;
+  font-size: 0.98rem;
+  font-weight: 600;
+}
+
+.endpoint-block {
+  margin-top: 16px;
+}
+
+.endpoint-block h4 {
+  margin: 0 0 8px;
+  font-size: 0.72rem;
+  font-family: var(--mono);
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.docs-table td {
+  vertical-align: top;
+}
+
+.docs-table .docs-desc-cell {
+  white-space: normal;
+  min-width: 220px;
+  font-family: var(--sans);
+  font-size: 0.82rem;
+  line-height: 1.45;
+}
+
+.docs-constraints {
+  display: block;
+  margin-top: 3px;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 0.7rem;
+}
+
+.param-req {
+  display: inline-block;
+  margin-left: 6px;
+  font-family: var(--mono);
+  font-size: 0.65rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--accent-2);
+}
+
+.docs-media-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.docs-schema-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.schema-ref {
+  color: var(--accent);
+}
+
+.status-code {
+  font-family: var(--mono);
+  font-size: 0.74rem;
+  font-weight: 600;
+}
+
+.status-2xx {
+  color: var(--accent);
+}
+
+.status-4xx {
+  color: var(--accent-2);
+}
+
+.status-5xx {
+  color: var(--danger);
+}
+
+/* Copyable code blocks --------------------------------------------------- */
+
+.copyable {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.copyable pre {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+
+.copy-wrap {
+  position: relative;
+  flex: none;
+  order: 1;
+}
+
+.copy-btn {
+  min-inline-size: 24px;
+  min-block-size: 24px;
+  font-family: var(--mono);
+  font-size: 0.7rem;
+  color: var(--muted);
+  background: var(--panel);
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  padding: 4px 8px;
+  cursor: pointer;
+  transition: opacity 0.15s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.copy-btn:hover,
+.copy-btn:focus-visible {
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+.copy-btn[data-copied] {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.copy-btn[data-failed] {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+.copy-tip {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (hover: hover) {
+  .copyable {
+    display: block;
+    position: relative;
+  }
+
+  .copyable pre {
+    padding-inline-end: 78px;
+  }
+
+  .copy-wrap {
+    position: absolute;
+    inset-block-start: 8px;
+    inset-inline-end: 8px;
+  }
+
+  .copy-btn {
+    opacity: 0;
+  }
+
+  .copyable:hover .copy-btn,
+  .copyable:focus-within .copy-btn,
+  .copy-btn:focus-visible,
+  .copy-btn[data-copied],
+  .copy-btn[data-failed] {
+    opacity: 1;
+  }
+}
+
+/* Schema disclosures ----------------------------------------------------- */
+
+.schema-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.schema-details {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+}
+
+.schema-details summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  cursor: pointer;
+}
+
+.schema-details summary::-webkit-details-marker {
+  display: none;
+}
+
+.schema-details summary::before {
+  content: "▸";
+  display: inline-block;
+  color: var(--muted);
+  font-size: 0.78rem;
+  flex-shrink: 0;
+}
+
+.schema-details[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .schema-details summary::before {
+    transition: transform 0.15s ease;
+  }
+}
+
+.schema-name {
+  font-family: var(--mono);
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.schema-meta {
+  font-family: var(--mono);
+  font-size: 0.7rem;
+  color: var(--muted);
+  margin-inline-start: auto;
+}
+
+.schema-body {
+  padding: 0 14px 14px;
+}
+
+.schema-body .table-wrap {
+  margin-top: 0;
+}
+
+.schema-body pre {
+  margin: 0;
+  background: var(--panel);
+}
+
+.schema-body .hint {
+  margin: 0;
+  font-size: 0.84rem;
+}

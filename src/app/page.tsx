@@ -70,6 +70,7 @@ export default async function HomePage() {
           <span>point-in-time · Chile</span>
         </a>
         <nav>
+          <a href={`${origin}/docs`}>Docs</a>
           <a href={REPO_URL}>GitHub</a>
           <a href={`${origin}/api`}>API</a>
           <a href={`${origin}/api/mcp`}>MCP</a>
@@ -120,8 +121,9 @@ export default async function HomePage() {
         <section className="panel">
           <h2>API abierta</h2>
           <p className="hint">
-            Sin claves ni registro. Base: <a href={origin}>{origin}</a> · índice
-            en <a href={`${origin}/api`}>{origin}/api</a>. Límites duros por IP y
+            Sin claves ni registro. Base: <a href={origin}>{origin}</a> · docs
+            en <a href={`${origin}/docs`}>/docs</a> · índice en{" "}
+            <a href={`${origin}/api`}>{origin}/api</a>. Límites duros por IP y
             globales para mantenerla disponible.
           </p>
           <pre>{`# Series disponibles

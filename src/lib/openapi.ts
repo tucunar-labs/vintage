@@ -364,7 +364,7 @@ export function buildOpenApiSpec(
           operationId: "mcpRequest",
           summary: "MCP JSON-RPC endpoint (Streamable HTTP)",
           description:
-            "Model Context Protocol server exposing tools: list_series, search_series, get_series, and get_observations.",
+            "Model Context Protocol server exposing tools: list_series, search_series, get_series, get_observations, get_vintages, compare_vintages, and get_revisions.",
           requestBody: {
             required: true,
             content: {
