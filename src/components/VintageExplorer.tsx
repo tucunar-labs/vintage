@@ -1,6 +1,7 @@
 "use client";
 
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import MultiSeriesComparePanel from "@/components/MultiSeriesComparePanel";
 import { compareVintages } from "@/lib/compare";
 import { formatDate, formatMonth } from "@/lib/format";
 import { buildRevisionMatrix } from "@/lib/revisions";
@@ -84,6 +85,7 @@ export default function VintageExplorer({
   );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [explorerTab, setExplorerTab] = useState<"single" | "multi">("single");
   const [stepIndex, setStepIndex] = useState(0);
   const [showRevisions, setShowRevisions] = useState(true);
   const [revisionTab, setRevisionTab] = useState<"compare" | "matrix">(
@@ -329,14 +331,61 @@ export default function VintageExplorer({
         </p>
       ) : null}
 
-      <input
-        className="search"
-        type="search"
-        placeholder="Buscar serie por nombre, id o fuente…"
-        value={query}
-        onChange={(event) => setQuery(event.target.value)}
-        aria-label="Buscar series"
-      />
+      <div
+        className="revision-tabs explorer-tabs"
+        role="tablist"
+        aria-label="Modo del explorador"
+      >
+        <button
+          type="button"
+          id="explorer-tab-single"
+          role="tab"
+          aria-selected={explorerTab === "single"}
+          aria-controls="explorer-panel-single"
+          className="chip-btn tab-btn"
+          onClick={() => setExplorerTab("single")}
+        >
+          Serie individual
+        </button>
+        <button
+          type="button"
+          id="explorer-tab-multi"
+          role="tab"
+          aria-selected={explorerTab === "multi"}
+          aria-controls="explorer-panel-multi"
+          className="chip-btn tab-btn"
+          onClick={() => setExplorerTab("multi")}
+        >
+          Comparar series
+        </button>
+      </div>
+
+      {explorerTab === "multi" ? (
+        <div
+          id="explorer-panel-multi"
+          role="tabpanel"
+          aria-labelledby="explorer-tab-multi"
+        >
+          <MultiSeriesComparePanel
+            series={series}
+            preferredSeriesId={selectedId}
+            origin={origin}
+          />
+        </div>
+      ) : (
+        <div
+          id="explorer-panel-single"
+          role="tabpanel"
+          aria-labelledby="explorer-tab-single"
+        >
+          <input
+            className="search"
+            type="search"
+            placeholder="Buscar serie por nombre, id o fuente…"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            aria-label="Buscar series"
+          />
 
       <div className="series-list">
         {filtered.map((item) => (
@@ -1012,6 +1061,8 @@ export default function VintageExplorer({
           )}
         </div>
       ) : null}
+        </div>
+      )}
     </div>
   );
 }

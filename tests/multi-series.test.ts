@@ -548,6 +548,41 @@ describe("GET /api/v1/compare", () => {
     expect(mockGetObservations).not.toHaveBeenCalled();
   });
 
+  it("returns 200 CSV attachment when format=csv and empty cells for nulls", async () => {
+    const response = await GET(
+      new Request(
+        "https://vintage.test/api/v1/compare?series=ipc,imacec&as_of=2024-05-01&format=csv",
+      ),
+    );
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toContain("text/csv");
+    expect(response.headers.get("content-disposition")).toBe(
+      'attachment; filename="vintage-compare-ipc-imacec-as-of-2024-05-01.csv"',
+    );
+    expect(response.headers.get("access-control-allow-origin")).toBe("*");
+    const text = await response.text();
+    expect(text).toBe(
+      "obs_date,ipc,imacec\n2024-01-01,100,50\n2024-02-01,110,\n2024-03-01,,60\n",
+    );
+  });
+
+  it("sets attachment header when format=json is explicitly requested", async () => {
+    const response = await GET(
+      new Request(
+        "https://vintage.test/api/v1/compare?series=ipc,imacec&format=json",
+      ),
+    );
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toContain("application/json");
+    expect(response.headers.get("content-disposition")).toBe(
+      'attachment; filename="vintage-compare-ipc-imacec.json"',
+    );
+    const body = await response.json();
+    expect(body.count).toBe(3);
+  });
+
   it("returns 400 on invalid query parameters", async () => {
     const cases = [
       "https://vintage.test/api/v1/compare",
@@ -560,6 +595,7 @@ describe("GET /api/v1/compare", () => {
       "https://vintage.test/api/v1/compare?series=ipc,imacec&align=left",
       "https://vintage.test/api/v1/compare?series=ipc,imacec&normalize=log",
       "https://vintage.test/api/v1/compare?series=ipc,imacec&limit=0",
+      "https://vintage.test/api/v1/compare?series=ipc,imacec&format=xml",
     ];
 
     for (const url of cases) {
