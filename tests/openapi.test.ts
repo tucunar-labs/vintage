@@ -73,6 +73,7 @@ describe("buildOpenApiSpec", () => {
       "/api/v1/series/{id}",
       "/api/v1/series/{id}/observations",
       "/api/v1/series/{id}/vintages",
+      "/api/v1/series/{id}/revisions",
       "/api/v1/series/{id}/export",
       "/api/mcp",
     ];
@@ -82,6 +83,7 @@ describe("buildOpenApiSpec", () => {
     expect(spec.paths["/api/mcp"]).toHaveProperty("post");
     expect(spec.paths["/api/mcp"]).toHaveProperty("get");
     expect(spec.paths["/api/mcp"]).toHaveProperty("delete");
+    expect(spec.paths["/api/v1/series/{id}/revisions"]).toHaveProperty("get");
     expect(spec.paths["/api/v1/series/{id}/export"]).toHaveProperty("get");
   });
 
@@ -167,6 +169,7 @@ describe("GET /api/openapi.json", () => {
     const body = (await response.json()) as OpenApiDocument;
     expect(body.openapi).toBe("3.1.0");
     expect(body.servers[0]?.url).toBe("https://data.tucunar.cl");
+    expect(body.paths["/api/v1/series/{id}/revisions"]).toBeDefined();
     expect(body.paths["/api/v1/series/{id}/export"]).toBeDefined();
   });
 });
