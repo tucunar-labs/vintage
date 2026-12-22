@@ -4,12 +4,16 @@ import { compareObservations } from "@/lib/compare";
 import { getDb } from "@/lib/db";
 import { guard, optionsResponse } from "@/lib/http";
 import {
+  getObservationHistory,
   getObservations,
   getSeries,
   getVintages,
   listSeries,
   searchSeries,
 } from "@/lib/queries";
+import { buildRevisionMatrix } from "@/lib/revisions";
+
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -246,11 +250,88 @@ const handler = createMcpHandler(
         }
       },
     );
+
+    server.registerTool(
+      "get_revisions",
+      {
+        title: "Get revisions",
+        description:
+          "Compute the point-in-time revision triangle (release matrix) for a series across archived vintages. Returns chronological vintage timestamps, per-period first/latest releases, total and percent revisions, revision counts, per-vintage deltas, and summary statistics.",
+        inputSchema: z.object({
+          series_id: z.string().describe("Series id, e.g. 'ipc'"),
+          from: z
+            .string()
+            .regex(DATE_RE, "from must be formatted as YYYY-MM-DD")
+            .optional()
+            .describe("YYYY-MM-DD lower bound on the reference period"),
+          to: z
+            .string()
+            .regex(DATE_RE, "to must be formatted as YYYY-MM-DD")
+            .optional()
+            .describe("YYYY-MM-DD upper bound on the reference period"),
+          limit: z
+            .number()
+            .int()
+            .min(1)
+            .max(20_000)
+            .optional()
+            .describe("Maximum number of history rows to scan (default 5000)"),
+          offset: z
+            .number()
+            .int()
+            .min(0)
+            .optional()
+            .describe("Row offset into the history query (default 0)"),
+        }),
+      },
+      async ({ series_id, from, to, limit, offset }) => {
+        const sql = getDb();
+        const series = await getSeries(sql, series_id);
+        if (!series) {
+          return {
+            content: [{ type: "text" as const, text: `Unknown series: ${series_id}` }],
+            isError: true,
+          };
+        }
+        const max = limit ?? 5_000;
+        const start = offset ?? 0;
+        try {
+          const history = await getObservationHistory(sql, {
+            seriesId: series_id,
+            from: from ?? null,
+            to: to ?? null,
+            limit: max,
+            offset: start,
+          });
+          const matrix = buildRevisionMatrix(history);
+          return text({
+            series_id,
+            unit: series.unit,
+            from: from ?? null,
+            to: to ?? null,
+            limit: max,
+            offset: start,
+            history_count: history.length,
+            ...matrix,
+          });
+        } catch (error) {
+          return {
+            content: [
+              {
+                type: "text" as const,
+                text: error instanceof Error ? error.message : String(error),
+              },
+            ],
+            isError: true,
+          };
+        }
+      },
+    );
   },
   {
     serverInfo: { name: "vintage", version: "0.1.0" },
     instructions:
-      "Point-in-time (vintage) macroeconomic data for Chile, from the Banco Central de Chile and INE. Use get_observations with as_of to retrieve a series exactly as it was known on a given date, get_vintages to inspect archived publication dates, and compare_vintages to measure revisions between two dates.",
+      "Point-in-time (vintage) macroeconomic data for Chile, from the Banco Central de Chile and INE. Use get_observations with as_of to retrieve a series exactly as it was known on a given date, get_vintages to inspect archived publication dates, compare_vintages to measure revisions between two dates, and get_revisions to inspect the full revision triangle matrix across vintages.",
   },
 );
 

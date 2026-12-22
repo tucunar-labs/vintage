@@ -152,11 +152,13 @@ Tools:
 | `get_observations` | `series_id`, `as_of?`, `from?`, `to?`, `limit?` | Point-in-time observations |
 | `get_vintages` | `series_id` | Every archived publication timestamp and row count |
 | `compare_vintages` | `series_id`, `as_of`, `compare_to?`, `from?`, `to?`, `limit?` | Revision diff between two vintages (deltas, % changes, unpublished periods) |
+| `get_revisions` | `series_id`, `from?`, `to?`, `limit?`, `offset?` | Revision triangle matrix across archived vintages (releases, deltas, counts, summary) |
 
 The `get_observations` tool is the one to use for backtests: passing `as_of`
 returns each period exactly as it was known that day. Use `compare_vintages`
 to quantify how much a series changed between a historical date and a later
-release (or today).
+release (or today), and `get_revisions` to inspect the full revision triangle
+across all archived vintages.
 
 ---
 
