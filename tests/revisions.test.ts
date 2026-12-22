@@ -23,8 +23,14 @@ vi.mock("@/lib/queries", () => ({
   getSeries: (...args: unknown[]) => mockGetSeries(...args),
   getObservationHistory: (...args: unknown[]) =>
     mockGetObservationHistory(...args),
+  getObservations: vi.fn(),
+  getVintages: vi.fn(),
+  listSeries: vi.fn(),
+  searchSeries: vi.fn(),
 }));
 
+import { GET as apiIndexGet } from "@/app/api/route";
+import { POST as mcpPost } from "@/app/api/mcp/route";
 import { GET, OPTIONS } from "@/app/api/series/[id]/revisions/route";
 
 const SAMPLE_SERIES: SeriesSummary = {
@@ -428,5 +434,159 @@ describe("GET /api/series/[id]/revisions", () => {
     const response = OPTIONS();
     expect(response.status).toBe(204);
     expect(response.headers.get("access-control-allow-origin")).toBe("*");
+  });
+});
+
+async function callMcp(body: Record<string, unknown>) {
+  const request = new Request("https://vintage.test/api/mcp", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+    },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, ...body }),
+  });
+  const response = await mcpPost(request);
+  const contentType = response.headers.get("content-type") ?? "";
+  const raw = await response.text();
+  const payload = contentType.includes("text/event-stream")
+    ? JSON.parse(
+        raw
+          .split("\n")
+          .filter((line) => line.startsWith("data: "))
+          .map((line) => line.slice(6))
+          .join("\n"),
+      )
+    : JSON.parse(raw);
+  return { response, payload };
+}
+
+describe("MCP get_revisions tool and API index", () => {
+  const fakeSql = { tag: "fake-sql" };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockGetDb.mockReturnValue(fakeSql);
+    mockGuard.mockResolvedValue(null);
+    mockGetSeries.mockResolvedValue(SAMPLE_SERIES);
+    mockGetObservationHistory.mockResolvedValue([
+      {
+        series_id: "pib",
+        obs_date: "2024-01-01",
+        value: 100,
+        published_at: "2024-05-18T00:00:00.000Z",
+        source_url: "https://example.test/pib",
+      },
+      {
+        series_id: "pib",
+        obs_date: "2024-01-01",
+        value: 102,
+        published_at: "2024-08-18T00:00:00.000Z",
+        source_url: "https://example.test/pib",
+      },
+    ]);
+  });
+
+  it("registers get_revisions in /api mcp_tools index", async () => {
+    const response = await apiIndexGet();
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.mcp_tools).toContain("get_revisions");
+  });
+
+  it("exposes get_revisions in MCP tools/list", async () => {
+    const { response, payload } = await callMcp({ method: "tools/list" });
+    expect(response.status).toBe(200);
+    const names = payload.result.tools.map((t: { name: string }) => t.name);
+    expect(names).toContain("get_revisions");
+  });
+
+  it("returns revision matrix and forwards optional params", async () => {
+    const { response, payload } = await callMcp({
+      method: "tools/call",
+      params: {
+        name: "get_revisions",
+        arguments: {
+          series_id: "pib",
+          from: "2024-01-01",
+          to: "2024-12-31",
+          limit: 250,
+          offset: 10,
+        },
+      },
+    });
+    expect(response.status).toBe(200);
+    expect(payload.result.isError).not.toBe(true);
+    expect(mockGetSeries).toHaveBeenCalledWith(fakeSql, "pib");
+    expect(mockGetObservationHistory).toHaveBeenCalledWith(fakeSql, {
+      seriesId: "pib",
+      from: "2024-01-01",
+      to: "2024-12-31",
+      limit: 250,
+      offset: 10,
+    });
+
+    const data = JSON.parse(payload.result.content[0].text);
+    expect(data.series_id).toBe("pib");
+    expect(data.unit).toBe(SAMPLE_SERIES.unit);
+    expect(data.from).toBe("2024-01-01");
+    expect(data.to).toBe("2024-12-31");
+    expect(data.limit).toBe(250);
+    expect(data.offset).toBe(10);
+    expect(data.history_count).toBe(2);
+    expect(data.vintages).toEqual([
+      "2024-05-18T00:00:00.000Z",
+      "2024-08-18T00:00:00.000Z",
+    ]);
+    expect(data.periods[0].total_delta).toBe(2);
+    expect(data.summary.total_revisions).toBe(1);
+  });
+
+  it("uses default limit and offset when omitted", async () => {
+    const { response, payload } = await callMcp({
+      method: "tools/call",
+      params: {
+        name: "get_revisions",
+        arguments: { series_id: "pib" },
+      },
+    });
+    expect(response.status).toBe(200);
+    expect(payload.result.isError).not.toBe(true);
+    expect(mockGetObservationHistory).toHaveBeenCalledWith(fakeSql, {
+      seriesId: "pib",
+      from: null,
+      to: null,
+      limit: 5_000,
+      offset: 0,
+    });
+  });
+
+  it("returns isError for unknown series", async () => {
+    mockGetSeries.mockResolvedValue(null);
+    const { response, payload } = await callMcp({
+      method: "tools/call",
+      params: {
+        name: "get_revisions",
+        arguments: { series_id: "missing" },
+      },
+    });
+    expect(response.status).toBe(200);
+    expect(payload.result.isError).toBe(true);
+    expect(payload.result.content[0].text).toBe("Unknown series: missing");
+    expect(mockGetObservationHistory).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid from/to date formats", async () => {
+    const { response, payload } = await callMcp({
+      method: "tools/call",
+      params: {
+        name: "get_revisions",
+        arguments: { series_id: "pib", from: "2024/01/01" },
+      },
+    });
+    expect(response.status).toBe(200);
+    expect(payload.result.isError).toBe(true);
+    expect(payload.result.content[0].text).toContain("YYYY-MM-DD");
+    expect(mockGetObservationHistory).not.toHaveBeenCalled();
   });
 });

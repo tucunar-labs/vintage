@@ -182,6 +182,10 @@ curl "${origin}/api/series/ipc/vintages"`}</pre>
               <code className="inline-code">compare_vintages</code> — diff de
               revisiones entre dos fechas.
             </li>
+            <li>
+              <code className="inline-code">get_revisions</code> — matriz de
+              revisiones (revision triangle) entre vintages archivados.
+            </li>
           </ul>
         </section>
       </div>

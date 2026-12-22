@@ -19,6 +19,7 @@ export async function GET() {
       "get_observations",
       "get_vintages",
       "compare_vintages",
+      "get_revisions",
     ],
     limits: {
       burst_per_minute: LIMITS.burstPerMinute,
