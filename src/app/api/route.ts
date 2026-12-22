@@ -11,6 +11,14 @@ export async function GET() {
       "Point-in-time (vintage) macroeconomic data for Chile. Open, no authentication required.",
     docs: "https://github.com/alonsoburon/vintage#api",
     mcp: "/api/mcp",
+    mcp_tools: [
+      "list_series",
+      "search_series",
+      "get_series",
+      "get_observations",
+      "get_vintages",
+      "compare_vintages",
+    ],
     limits: {
       burst_per_minute: LIMITS.burstPerMinute,
       daily_requests_per_ip: LIMITS.dailyPerIp,

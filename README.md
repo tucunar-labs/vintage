@@ -150,9 +150,33 @@ Tools:
 | `search_series` | `query`, `limit?` | Series matching a free-text term |
 | `get_series` | `series_id` | Metadata and coverage for one series |
 | `get_observations` | `series_id`, `as_of?`, `from?`, `to?`, `limit?` | Point-in-time observations |
+| `get_vintages` | `series_id` | Every archived publication timestamp and row count |
+| `compare_vintages` | `series_id`, `as_of`, `compare_to?`, `from?`, `to?`, `limit?` | Revision diff between two vintages (deltas, % changes, unpublished periods) |
 
 The `get_observations` tool is the one to use for backtests: passing `as_of`
-returns each period exactly as it was known that day.
+returns each period exactly as it was known that day. Use `compare_vintages`
+to quantify how much a series changed between a historical date and a later
+release (or today).
+
+---
+
+## CLI
+
+`vintage` includes a zero-dependency Node 20+ CLI (`bin/vintage.mjs`):
+
+```bash
+# Run directly from the repo or via npx
+node bin/vintage.mjs list
+node bin/vintage.mjs search ipc
+node bin/vintage.mjs obs imacec --as-of 2025-06-30
+node bin/vintage.mjs obs usd_clp --from 2025-01-01 --format csv
+node bin/vintage.mjs vintages ipc
+node bin/vintage.mjs compare ipc --as-of 2024-02-20
+```
+
+Target a self-hosted instance with `--base-url http://localhost:3000` or the
+`VINTAGE_BASE_URL` environment variable. Run `node bin/vintage.mjs --help` for
+every flag.
 
 ---
 
@@ -160,8 +184,10 @@ returns each period exactly as it was known that day.
 
 The landing page lets you search series and drag a date slider to compare the
 latest revision ("series of today") against the data that was known on any
-publication date. It ships with a light/dark theme switch and deep-linkable
-vintages (`/?as_of=2024-06-30&theme=dark`).
+publication date. It highlights revised and unpublished periods in a
+comparison table and provides one-click copy snippets for the deep link, `curl`,
+CLI, and MCP call matching the active view. It ships with a light/dark theme
+switch and deep-linkable vintages (`/?as_of=2024-06-30&theme=dark`).
 
 <p>
   <img src="docs/demo.png" alt="vintage demo, light theme" width="49%">

@@ -174,6 +174,14 @@ curl "${origin}/api/series/ipc/vintages"`}</pre>
               <code className="inline-code">as_of</code> para consultas
               point-in-time.
             </li>
+            <li>
+              <code className="inline-code">get_vintages</code> — fechas de
+              publicación archivadas.
+            </li>
+            <li>
+              <code className="inline-code">compare_vintages</code> — diff de
+              revisiones entre dos fechas.
+            </li>
           </ul>
         </section>
       </div>
