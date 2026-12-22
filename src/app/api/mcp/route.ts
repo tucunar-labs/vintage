@@ -1,10 +1,12 @@
 import { createMcpHandler } from "mcp-handler";
 import { z } from "zod";
+import { compareObservations } from "@/lib/compare";
 import { getDb } from "@/lib/db";
 import { guard, optionsResponse } from "@/lib/http";
 import {
   getObservations,
   getSeries,
+  getVintages,
   listSeries,
   searchSeries,
 } from "@/lib/queries";
@@ -112,13 +114,26 @@ const handler = createMcpHandler(
           };
         }
         const max = limit ?? 500;
-        const observations = await getObservations(sql, {
-          seriesId: series_id,
-          asOf: as_of ?? null,
-          from: from ?? null,
-          to: to ?? null,
-          limit: max,
-        });
+        let observations;
+        try {
+          observations = await getObservations(sql, {
+            seriesId: series_id,
+            asOf: as_of ?? null,
+            from: from ?? null,
+            to: to ?? null,
+            limit: max,
+          });
+        } catch (error) {
+          return {
+            content: [
+              {
+                type: "text" as const,
+                text: error instanceof Error ? error.message : String(error),
+              },
+            ],
+            isError: true,
+          };
+        }
         return text({
           series_id,
           as_of: as_of ?? null,
@@ -127,11 +142,115 @@ const handler = createMcpHandler(
         });
       },
     );
+
+    server.registerTool(
+      "get_vintages",
+      {
+        title: "Get vintages",
+        description:
+          "List every publication timestamp (vintage) archived for a series along with the observation count published on each date.",
+        inputSchema: z.object({
+          series_id: z.string().describe("Series id, e.g. 'ipc'"),
+        }),
+      },
+      async ({ series_id }) => {
+        const sql = getDb();
+        const series = await getSeries(sql, series_id);
+        if (!series) {
+          return {
+            content: [{ type: "text" as const, text: `Unknown series: ${series_id}` }],
+            isError: true,
+          };
+        }
+        const vintages = await getVintages(sql, series_id);
+        return text({
+          series_id,
+          count: vintages.length,
+          vintages,
+        });
+      },
+    );
+
+    server.registerTool(
+      "compare_vintages",
+      {
+        title: "Compare vintages",
+        description:
+          "Compare a series as it was known on as_of against a later snapshot (compare_to, or the latest revision when omitted). Reports revised periods, deltas, percent changes, and periods not yet published as of as_of.",
+        inputSchema: z.object({
+          series_id: z.string().describe("Series id, e.g. 'ipc'"),
+          as_of: z
+            .string()
+            .describe("Earlier ISO date or timestamp to inspect"),
+          compare_to: z
+            .string()
+            .optional()
+            .describe("Reference ISO date or timestamp (defaults to latest revision)"),
+          from: z.string().optional().describe("YYYY-MM-DD lower bound on the reference period"),
+          to: z.string().optional().describe("YYYY-MM-DD upper bound on the reference period"),
+          limit: z
+            .number()
+            .int()
+            .min(1)
+            .max(5000)
+            .optional()
+            .describe("Maximum number of observations per snapshot (default 500)"),
+        }),
+      },
+      async ({ series_id, as_of, compare_to, from, to, limit }) => {
+        const sql = getDb();
+        const series = await getSeries(sql, series_id);
+        if (!series) {
+          return {
+            content: [{ type: "text" as const, text: `Unknown series: ${series_id}` }],
+            isError: true,
+          };
+        }
+        const max = limit ?? 500;
+        try {
+          const [asOfRows, compareRows] = await Promise.all([
+            getObservations(sql, {
+              seriesId: series_id,
+              asOf: as_of,
+              from: from ?? null,
+              to: to ?? null,
+              limit: max,
+            }),
+            getObservations(sql, {
+              seriesId: series_id,
+              asOf: compare_to ?? null,
+              from: from ?? null,
+              to: to ?? null,
+              limit: max,
+            }),
+          ]);
+          const comparison = compareObservations(asOfRows, compareRows, {
+            asOf: as_of,
+            compareTo: compare_to ?? null,
+          });
+          return text({
+            series_id,
+            unit: series.unit,
+            ...comparison,
+          });
+        } catch (error) {
+          return {
+            content: [
+              {
+                type: "text" as const,
+                text: error instanceof Error ? error.message : String(error),
+              },
+            ],
+            isError: true,
+          };
+        }
+      },
+    );
   },
   {
     serverInfo: { name: "vintage", version: "0.1.0" },
     instructions:
-      "Point-in-time (vintage) macroeconomic data for Chile, from the Banco Central de Chile and INE. Use get_observations with as_of to retrieve a series exactly as it was known on a given date, which avoids look-ahead bias in backtests.",
+      "Point-in-time (vintage) macroeconomic data for Chile, from the Banco Central de Chile and INE. Use get_observations with as_of to retrieve a series exactly as it was known on a given date, get_vintages to inspect archived publication dates, and compare_vintages to measure revisions between two dates.",
   },
 );
 

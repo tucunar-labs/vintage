@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { compareVintages } from "@/lib/compare";
 import type { SeriesSummary } from "@/lib/types";
 import { formatDate, formatMonth } from "@/lib/format";
 
@@ -83,6 +84,14 @@ export default function VintageExplorer({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [stepIndex, setStepIndex] = useState(0);
+  const [showRevisions, setShowRevisions] = useState(true);
+  const [sortBy, setSortBy] = useState<"date" | "delta">("date");
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [origin, setOrigin] = useState("https://vintage-gray-one.vercel.app");
+
+  useEffect(() => {
+    setOrigin(window.location.origin);
+  }, []);
 
   const filtered = useMemo(() => {
     const term = query.trim().toLowerCase();
@@ -170,30 +179,57 @@ export default function VintageExplorer({
   const safeIndex = Math.min(stepIndex, Math.max(0, steps.length - 1));
   const asOf = steps[safeIndex] ?? null;
 
-  const { today, asKnown } = useMemo(() => {
-    const byDate = new Map<string, HistoryRow[]>();
-    for (const row of rows) {
-      const bucket = byDate.get(row.obs_date);
-      if (bucket) bucket.push(row);
-      else byDate.set(row.obs_date, [row]);
-    }
-    const dates = Array.from(byDate.keys()).sort();
-    const todayPoints: Point[] = [];
-    const asKnownPoints: Point[] = [];
-    for (const date of dates) {
-      const bucket = byDate.get(date) as HistoryRow[];
-      todayPoints.push({ date, value: bucket[bucket.length - 1].value });
-      if (asOf) {
-        for (let i = bucket.length - 1; i >= 0; i -= 1) {
-          if (bucket[i].published_at <= asOf) {
-            asKnownPoints.push({ date, value: bucket[i].value });
-            break;
-          }
-        }
-      }
-    }
-    return { today: todayPoints, asKnown: asKnownPoints };
+  const { today, asKnown, comparison } = useMemo(() => {
+    const result = compareVintages(rows, asOf, null);
+    return {
+      today: result.reference,
+      asKnown: result.asKnown,
+      comparison: result.comparison,
+    };
   }, [rows, asOf]);
+
+  const displayedRevisions = useMemo(() => {
+    const list = [...comparison.revisions];
+    if (sortBy === "delta") {
+      list.sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta));
+    }
+    return list.slice(0, 25);
+  }, [comparison.revisions, sortBy]);
+
+  const asOfDate = asOf ? asOf.slice(0, 10) : null;
+  const deepLinkUrl = asOfDate ? `${origin}/?as_of=${asOfDate}` : origin;
+  const curlCommand = asOfDate
+    ? `curl "${origin}/api/series/${selectedId}/observations?as_of=${asOfDate}"`
+    : `curl "${origin}/api/series/${selectedId}/observations"`;
+  const cliCommand = asOfDate
+    ? `npx vintage compare ${selectedId} --as-of ${asOfDate}`
+    : `npx vintage obs ${selectedId}`;
+  const mcpSnippet = asOfDate
+    ? JSON.stringify(
+        {
+          tool: "compare_vintages",
+          arguments: { series_id: selectedId, as_of: asOfDate },
+        },
+        null,
+        2,
+      )
+    : JSON.stringify(
+        { tool: "get_observations", arguments: { series_id: selectedId } },
+        null,
+        2,
+      );
+
+  async function copyText(key: string, value: string) {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedKey(key);
+      window.setTimeout(() => {
+        setCopiedKey((current) => (current === key ? null : current));
+      }, 1800);
+    } catch {
+      setCopiedKey(null);
+    }
+  }
 
   const domains = useMemo(() => {
     if (today.length === 0) return null;
@@ -208,10 +244,19 @@ export default function VintageExplorer({
     return {
       yMin: yMin - pad,
       yMax: yMax + pad,
-      xMin: Date.parse(`${today[0].date}T00:00:00Z`),
-      xMax: Date.parse(`${today[today.length - 1].date}T00:00:00Z`),
+      xMin: Date.parse(`${today[0].obs_date}T00:00:00Z`),
+      xMax: Date.parse(`${today[today.length - 1].obs_date}T00:00:00Z`),
     };
   }, [today]);
+
+  const todayPoints: Point[] = useMemo(
+    () => today.map((item) => ({ date: item.obs_date, value: item.value })),
+    [today],
+  );
+  const asKnownPoints: Point[] = useMemo(
+    () => asKnown.map((item) => ({ date: item.obs_date, value: item.value })),
+    [asKnown],
+  );
 
   const yTicks = domains
     ? Array.from({ length: 5 }, (_, index) => {
@@ -220,8 +265,8 @@ export default function VintageExplorer({
       })
     : [];
 
-  const lastToday = today[today.length - 1];
-  const lastKnown = asKnown[asKnown.length - 1];
+  const lastToday = todayPoints[todayPoints.length - 1];
+  const lastKnown = asKnownPoints[asKnownPoints.length - 1];
 
   return (
     <div className="panel">
@@ -324,7 +369,7 @@ export default function VintageExplorer({
                   );
                 })}
 
-                {[today[0], today[Math.floor(today.length / 2)], lastToday]
+                {[todayPoints[0], todayPoints[Math.floor(todayPoints.length / 2)], lastToday]
                   .filter(Boolean)
                   .map((point, index) => {
                     const innerW = CHART.w - CHART.padL - CHART.padR;
@@ -356,7 +401,7 @@ export default function VintageExplorer({
 
                 <path
                   d={buildPath(
-                    downsample(today),
+                    downsample(todayPoints),
                     domains.xMin,
                     domains.xMax,
                     domains.yMin,
@@ -369,7 +414,7 @@ export default function VintageExplorer({
                 />
                 <path
                   d={buildPath(
-                    downsample(asKnown),
+                    downsample(asKnownPoints),
                     domains.xMin,
                     domains.xMax,
                     domains.yMin,
@@ -420,6 +465,152 @@ export default function VintageExplorer({
                   <span className="value">{today.length}</span>
                   <span className="sub">períodos (últimos 6 años)</span>
                 </div>
+                <div className="card">
+                  <span className="label">Revisiones detectadas</span>
+                  <span className="value">{comparison.revised_count}</span>
+                  <span className="sub">
+                    {comparison.revised_count > 0 && comparison.max_abs_delta !== null
+                      ? `máx |Δ| ${formatNumber(comparison.max_abs_delta)}`
+                      : comparison.unpublished_count > 0
+                        ? `${comparison.unpublished_count} sin publicar aún`
+                        : "sin cambios respecto a hoy"}
+                  </span>
+                </div>
+              </div>
+
+              <div className="revision-box">
+                <div className="revision-head">
+                  <div>
+                    <strong>Comparación de revisiones</strong>
+                    <span className="status" style={{ marginLeft: 10 }}>
+                      {comparison.revised_count} revisados ·{" "}
+                      {comparison.unpublished_count} aún no publicados al{" "}
+                      {asOf ? asOf.slice(0, 10) : "—"}
+                    </span>
+                  </div>
+                  {comparison.revised_count > 0 ? (
+                    <div className="revision-actions">
+                      <button
+                        type="button"
+                        className="chip-btn"
+                        aria-pressed={sortBy === "date"}
+                        onClick={() => setSortBy("date")}
+                      >
+                        Más recientes
+                      </button>
+                      <button
+                        type="button"
+                        className="chip-btn"
+                        aria-pressed={sortBy === "delta"}
+                        onClick={() => setSortBy("delta")}
+                      >
+                        Mayor |Δ|
+                      </button>
+                      <button
+                        type="button"
+                        className="chip-btn"
+                        onClick={() => setShowRevisions((open) => !open)}
+                      >
+                        {showRevisions ? "Ocultar tabla" : "Ver tabla"}
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+
+                {comparison.revised_count === 0 ? (
+                  <p className="sub" style={{ margin: "6px 0 0" }}>
+                    No hay diferencias entre la versión conocida al{" "}
+                    {asOf ? asOf.slice(0, 10) : "—"} y la última revisión en los{" "}
+                    {comparison.overlapping_periods} períodos ya publicados.
+                  </p>
+                ) : showRevisions ? (
+                  <>
+                    <div className="table-wrap">
+                      <table className="revision-table">
+                        <thead>
+                          <tr>
+                            <th>Período</th>
+                            <th className="num">
+                              Al {asOf ? asOf.slice(0, 10) : "—"}
+                            </th>
+                            <th className="num">Hoy</th>
+                            <th className="num">Δ</th>
+                            <th className="num">Δ %</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {displayedRevisions.map((rev) => (
+                            <tr key={rev.obs_date}>
+                              <td>{rev.obs_date}</td>
+                              <td className="num">
+                                {formatNumber(rev.as_of_value)}
+                              </td>
+                              <td className="num">
+                                {formatNumber(rev.compare_value)}
+                              </td>
+                              <td
+                                className={`num ${rev.delta >= 0 ? "pos" : "neg"}`}
+                              >
+                                {rev.delta >= 0 ? "+" : ""}
+                                {formatNumber(rev.delta)}
+                              </td>
+                              <td className="num">
+                                {rev.pct_change === null
+                                  ? "—"
+                                  : `${rev.pct_change >= 0 ? "+" : ""}${formatNumber(rev.pct_change)}%`}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                    {comparison.revised_count > displayedRevisions.length ? (
+                      <p className="sub" style={{ margin: "8px 0 0" }}>
+                        Mostrando {displayedRevisions.length} de{" "}
+                        {comparison.revised_count} revisiones. Usa la API, CLI o{" "}
+                        <code className="inline-code">compare_vintages</code> en
+                        MCP para ver el detalle completo.
+                      </p>
+                    ) : null}
+                  </>
+                ) : null}
+              </div>
+
+              <div className="query-bar">
+                <div className="query-bar-head">
+                  <span>Reproducir esta vista</span>
+                  <div className="revision-actions">
+                    <button
+                      type="button"
+                      className="chip-btn"
+                      onClick={() => copyText("link", deepLinkUrl)}
+                    >
+                      {copiedKey === "link" ? "Enlace copiado" : "Copiar enlace"}
+                    </button>
+                    <button
+                      type="button"
+                      className="chip-btn"
+                      onClick={() => copyText("curl", curlCommand)}
+                    >
+                      {copiedKey === "curl" ? "curl copiado" : "Copiar curl"}
+                    </button>
+                    <button
+                      type="button"
+                      className="chip-btn"
+                      onClick={() => copyText("cli", cliCommand)}
+                    >
+                      {copiedKey === "cli" ? "CLI copiado" : "Copiar CLI"}
+                    </button>
+                    <button
+                      type="button"
+                      className="chip-btn"
+                      onClick={() => copyText("mcp", mcpSnippet)}
+                    >
+                      {copiedKey === "mcp" ? "MCP copiado" : "Copiar MCP"}
+                    </button>
+                  </div>
+                </div>
+                <pre className="query-pre">{`${curlCommand}\n${cliCommand}`}</pre>
               </div>
 
               <p className="sub" style={{ marginTop: 12 }}>

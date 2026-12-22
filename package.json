@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "private": false,
   "description": "Point-in-time macroeconomic data archive (vintages) for Latin America. REST API + MCP server.",
+  "bin": {
+    "vintage": "./bin/vintage.mjs"
+  },
   "author": "Alonso Burón <nuxapower@gmail.com>",
   "license": "MIT",
   "homepage": "https://github.com/alonsoburon/vintage",
