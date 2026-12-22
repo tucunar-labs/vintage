@@ -244,6 +244,47 @@ export function buildOpenApiSpec(
           },
         },
       },
+      "/api/v1/series/{id}/revisions": {
+        get: {
+          tags: ["observations"],
+          operationId: "getRevisions",
+          summary: "Get point-in-time revision matrix",
+          description:
+            "Returns the revision triangle / release matrix for a series, grouping archived observation history by reference period with per-vintage snapshots, deltas, and summary statistics.",
+          parameters: [
+            { $ref: "#/components/parameters/SeriesId" },
+            { $ref: "#/components/parameters/From" },
+            { $ref: "#/components/parameters/To" },
+            {
+              name: "limit",
+              in: "query",
+              required: false,
+              description: `Maximum history rows to load (1-${MAX_LIMIT}). Defaults to 5000.`,
+              schema: {
+                type: "integer",
+                minimum: 1,
+                maximum: MAX_LIMIT,
+                default: 5_000,
+              },
+            },
+            { $ref: "#/components/parameters/Offset" },
+          ],
+          responses: {
+            "200": {
+              description: "Revision matrix across archived vintages",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/RevisionsResponse" },
+                },
+              },
+            },
+            "400": { $ref: "#/components/responses/BadRequest" },
+            "404": { $ref: "#/components/responses/NotFound" },
+            "429": { $ref: "#/components/responses/TooManyRequests" },
+            "500": { $ref: "#/components/responses/InternalError" },
+          },
+        },
+      },
       "/api/v1/series/{id}/export": {
         get: {
           tags: ["export"],
@@ -600,6 +641,105 @@ export function buildOpenApiSpec(
               type: "array",
               items: { $ref: "#/components/schemas/Vintage" },
             },
+          },
+        },
+        ReleasePoint: {
+          type: "object",
+          required: ["published_at", "value"],
+          properties: {
+            published_at: { type: "string", format: "date-time" },
+            value: { type: "number" },
+          },
+        },
+        VintageSnapshot: {
+          type: "object",
+          required: [
+            "published_at",
+            "value",
+            "delta_from_previous",
+            "delta_from_first",
+          ],
+          properties: {
+            published_at: { type: "string", format: "date-time" },
+            value: { type: "number" },
+            delta_from_previous: { type: ["number", "null"] },
+            delta_from_first: { type: "number" },
+          },
+        },
+        PeriodRevision: {
+          type: "object",
+          required: [
+            "obs_date",
+            "first_release",
+            "latest_release",
+            "total_delta",
+            "pct_revision",
+            "revision_count",
+            "revised",
+            "vintages",
+          ],
+          properties: {
+            obs_date: { type: "string", format: "date" },
+            first_release: { $ref: "#/components/schemas/ReleasePoint" },
+            latest_release: { $ref: "#/components/schemas/ReleasePoint" },
+            total_delta: { type: "number" },
+            pct_revision: { type: ["number", "null"] },
+            revision_count: { type: "integer", minimum: 0 },
+            revised: { type: "boolean" },
+            vintages: {
+              type: "array",
+              items: { $ref: "#/components/schemas/VintageSnapshot" },
+            },
+          },
+        },
+        RevisionSummary: {
+          type: "object",
+          required: [
+            "period_count",
+            "revised_period_count",
+            "vintage_count",
+            "total_revisions",
+            "max_abs_delta",
+            "mean_abs_delta",
+          ],
+          properties: {
+            period_count: { type: "integer", minimum: 0 },
+            revised_period_count: { type: "integer", minimum: 0 },
+            vintage_count: { type: "integer", minimum: 0 },
+            total_revisions: { type: "integer", minimum: 0 },
+            max_abs_delta: { type: ["number", "null"] },
+            mean_abs_delta: { type: ["number", "null"] },
+          },
+        },
+        RevisionsResponse: {
+          type: "object",
+          required: [
+            "series",
+            "from",
+            "to",
+            "limit",
+            "offset",
+            "history_count",
+            "vintages",
+            "periods",
+            "summary",
+          ],
+          properties: {
+            series: { $ref: "#/components/schemas/SeriesSummary" },
+            from: { type: ["string", "null"], format: "date" },
+            to: { type: ["string", "null"], format: "date" },
+            limit: { type: "integer", minimum: 1, maximum: MAX_LIMIT },
+            offset: { type: "integer", minimum: 0 },
+            history_count: { type: "integer", minimum: 0 },
+            vintages: {
+              type: "array",
+              items: { type: "string", format: "date-time" },
+            },
+            periods: {
+              type: "array",
+              items: { $ref: "#/components/schemas/PeriodRevision" },
+            },
+            summary: { $ref: "#/components/schemas/RevisionSummary" },
           },
         },
         ExportMetadata: {
