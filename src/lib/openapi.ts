@@ -285,6 +285,75 @@ export function buildOpenApiSpec(
           },
         },
       },
+      "/api/v1/compare": {
+        get: {
+          tags: ["observations"],
+          operationId: "compareSeries",
+          summary: "Align and compare 2-5 series point-in-time",
+          description:
+            "Aligns observations from 2 to 5 series on the union or intersection of obs_date for a shared point-in-time cutoff (as_of), with optional index100 normalization rebasing each series to 100 at its first non-null aligned point.",
+          parameters: [
+            {
+              name: "series",
+              in: "query",
+              required: true,
+              description: "Comma-separated list of 2 to 5 unique series identifiers (e.g. 'ipc,imacec').",
+              schema: { type: "string", minLength: 1 },
+            },
+            { $ref: "#/components/parameters/AsOf" },
+            { $ref: "#/components/parameters/From" },
+            { $ref: "#/components/parameters/To" },
+            {
+              name: "align",
+              in: "query",
+              required: false,
+              description: "Date alignment strategy across series.",
+              schema: {
+                type: "string",
+                enum: ["union", "intersection"],
+                default: "union",
+              },
+            },
+            {
+              name: "normalize",
+              in: "query",
+              required: false,
+              description: "Optional normalization mode ('none' for raw values, 'index100' to rebase each series to 100 at its first non-null aligned point).",
+              schema: {
+                type: "string",
+                enum: ["none", "index100"],
+                default: "none",
+              },
+            },
+            {
+              name: "limit",
+              in: "query",
+              required: false,
+              description: `Maximum rows to load per series (1-${MAX_LIMIT}). Defaults to ${DEFAULT_LIMIT}.`,
+              schema: {
+                type: "integer",
+                minimum: 1,
+                maximum: MAX_LIMIT,
+                default: DEFAULT_LIMIT,
+              },
+            },
+          ],
+          responses: {
+            "200": {
+              description: "Aligned multi-series comparison rows",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/CompareResponse" },
+                },
+              },
+            },
+            "400": { $ref: "#/components/responses/BadRequest" },
+            "404": { $ref: "#/components/responses/NotFound" },
+            "429": { $ref: "#/components/responses/TooManyRequests" },
+            "500": { $ref: "#/components/responses/InternalError" },
+          },
+        },
+      },
       "/api/v1/series/{id}/export": {
         get: {
           tags: ["export"],
@@ -740,6 +809,85 @@ export function buildOpenApiSpec(
               items: { $ref: "#/components/schemas/PeriodRevision" },
             },
             summary: { $ref: "#/components/schemas/RevisionSummary" },
+          },
+        },
+        ComparisonBasePoint: {
+          type: "object",
+          required: ["obs_date", "value"],
+          properties: {
+            obs_date: { type: "string", format: "date" },
+            value: { type: "number" },
+          },
+        },
+        AlignedComparisonRow: {
+          type: "object",
+          required: ["obs_date", "values"],
+          properties: {
+            obs_date: { type: "string", format: "date" },
+            values: {
+              type: "object",
+              additionalProperties: { type: ["number", "null"] },
+            },
+          },
+        },
+        ComparisonSummary: {
+          type: "object",
+          required: [
+            "series_count",
+            "row_count",
+            "first_obs",
+            "last_obs",
+            "overlap_count",
+          ],
+          properties: {
+            series_count: { type: "integer", minimum: 2, maximum: 5 },
+            row_count: { type: "integer", minimum: 0 },
+            first_obs: { type: ["string", "null"], format: "date" },
+            last_obs: { type: ["string", "null"], format: "date" },
+            overlap_count: { type: "integer", minimum: 0 },
+          },
+        },
+        CompareResponse: {
+          type: "object",
+          required: [
+            "series",
+            "as_of",
+            "from",
+            "to",
+            "align",
+            "normalize",
+            "limit",
+            "base",
+            "count",
+            "summary",
+            "rows",
+          ],
+          properties: {
+            series: {
+              type: "array",
+              items: { $ref: "#/components/schemas/SeriesSummary" },
+            },
+            as_of: { type: ["string", "null"] },
+            from: { type: ["string", "null"], format: "date" },
+            to: { type: ["string", "null"], format: "date" },
+            align: { type: "string", enum: ["union", "intersection"] },
+            normalize: { type: "string", enum: ["none", "index100"] },
+            limit: { type: "integer", minimum: 1, maximum: MAX_LIMIT },
+            base: {
+              type: "object",
+              additionalProperties: {
+                anyOf: [
+                  { $ref: "#/components/schemas/ComparisonBasePoint" },
+                  { type: "null" },
+                ],
+              },
+            },
+            count: { type: "integer", minimum: 0 },
+            summary: { $ref: "#/components/schemas/ComparisonSummary" },
+            rows: {
+              type: "array",
+              items: { $ref: "#/components/schemas/AlignedComparisonRow" },
+            },
           },
         },
         ExportMetadata: {
