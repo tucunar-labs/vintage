@@ -1,8 +1,14 @@
 import { createMcpHandler } from "mcp-handler";
 import { z } from "zod";
 import { compareObservations } from "@/lib/compare";
+import { normalizeAsOf } from "@/lib/dates";
 import { getDb } from "@/lib/db";
-import { guard, optionsResponse } from "@/lib/http";
+import { guard, MAX_LIMIT, optionsResponse } from "@/lib/http";
+import {
+  alignSeriesObservations,
+  MAX_COMPARE_SERIES,
+  MIN_COMPARE_SERIES,
+} from "@/lib/multi-series";
 import {
   getObservationHistory,
   getObservations,
@@ -327,11 +333,172 @@ const handler = createMcpHandler(
         }
       },
     );
+
+    server.registerTool(
+      "compare_series",
+      {
+        title: "Compare series",
+        description:
+          "Align and compare 2-5 macroeconomic series point-in-time on the union or intersection of obs_date values, optionally normalized to index=100 at each series' first non-null aligned point.",
+        inputSchema: z.object({
+          series: z
+            .array(z.string().trim().min(1))
+            .min(
+              MIN_COMPARE_SERIES,
+              `series must specify between ${MIN_COMPARE_SERIES} and ${MAX_COMPARE_SERIES} ids`,
+            )
+            .max(
+              MAX_COMPARE_SERIES,
+              `series must specify between ${MIN_COMPARE_SERIES} and ${MAX_COMPARE_SERIES} ids`,
+            )
+            .superRefine((ids, ctx) => {
+              const seen = new Set<string>();
+              for (const id of ids) {
+                if (seen.has(id)) {
+                  ctx.addIssue({
+                    code: "custom",
+                    message: `Duplicate series id: ${id}`,
+                  });
+                  return;
+                }
+                seen.add(id);
+              }
+            })
+            .describe(
+              `2-5 unique series ids to align and compare, e.g. ['ipc', 'imacec']`,
+            ),
+          as_of: z
+            .string()
+            .optional()
+            .describe(
+              "ISO date (YYYY-MM-DD) or timestamp; only data published on or before it is used",
+            ),
+          from: z
+            .string()
+            .regex(DATE_RE, "from must be formatted as YYYY-MM-DD")
+            .optional()
+            .describe("YYYY-MM-DD lower bound on the reference period"),
+          to: z
+            .string()
+            .regex(DATE_RE, "to must be formatted as YYYY-MM-DD")
+            .optional()
+            .describe("YYYY-MM-DD upper bound on the reference period"),
+          align: z
+            .enum(["union", "intersection"])
+            .optional()
+            .describe(
+              "Date alignment mode: 'union' (default) or 'intersection'",
+            ),
+          normalize: z
+            .enum(["none", "index100"])
+            .optional()
+            .describe(
+              "Normalization mode: 'none' (default) or 'index100' (rebased to 100 at first non-null aligned point)",
+            ),
+          limit: z
+            .number()
+            .int()
+            .min(1)
+            .max(MAX_LIMIT)
+            .optional()
+            .describe("Maximum observations fetched per series (default 1000)"),
+        }),
+      },
+      async ({ series: ids, as_of, from, to, align, normalize, limit }) => {
+        if (as_of) {
+          try {
+            normalizeAsOf(as_of);
+          } catch (error) {
+            return {
+              content: [
+                {
+                  type: "text" as const,
+                  text:
+                    error instanceof Error
+                      ? error.message
+                      : `Invalid as_of value: ${as_of}`,
+                },
+              ],
+              isError: true,
+            };
+          }
+        }
+
+        const sql = getDb();
+        const mode = align ?? "union";
+        const norm = normalize ?? "none";
+        const max = limit ?? 1_000;
+
+        try {
+          const seriesResults = await Promise.all(
+            ids.map((id) => getSeries(sql, id)),
+          );
+          const missingIndex = seriesResults.findIndex((item) => item === null);
+          if (missingIndex !== -1) {
+            return {
+              content: [
+                {
+                  type: "text" as const,
+                  text: `Unknown series: ${ids[missingIndex]}`,
+                },
+              ],
+              isError: true,
+            };
+          }
+          const seriesList = seriesResults.map((item) => item!);
+
+          const observationLists = await Promise.all(
+            ids.map((id) =>
+              getObservations(sql, {
+                seriesId: id,
+                from: from ?? null,
+                to: to ?? null,
+                asOf: as_of ?? null,
+                limit: max,
+                offset: 0,
+              }),
+            ),
+          );
+
+          const aligned = alignSeriesObservations(
+            ids.map((id, idx) => ({
+              id,
+              observations: observationLists[idx],
+            })),
+            { mode, normalize: norm },
+          );
+
+          return text({
+            series: seriesList,
+            as_of: as_of ?? null,
+            from: from ?? null,
+            to: to ?? null,
+            align: aligned.mode,
+            normalize: aligned.normalize,
+            limit: max,
+            base: aligned.base,
+            count: aligned.rows.length,
+            summary: aligned.summary,
+            rows: aligned.rows,
+          });
+        } catch (error) {
+          return {
+            content: [
+              {
+                type: "text" as const,
+                text: error instanceof Error ? error.message : String(error),
+              },
+            ],
+            isError: true,
+          };
+        }
+      },
+    );
   },
   {
     serverInfo: { name: "vintage", version: "0.1.0" },
     instructions:
-      "Point-in-time (vintage) macroeconomic data for Chile, from the Banco Central de Chile and INE. Use get_observations with as_of to retrieve a series exactly as it was known on a given date, get_vintages to inspect archived publication dates, compare_vintages to measure revisions between two dates, and get_revisions to inspect the full revision triangle matrix across vintages.",
+      "Point-in-time (vintage) macroeconomic data for Chile, from the Banco Central de Chile and INE. Use get_observations with as_of to retrieve a series exactly as it was known on a given date, get_vintages to inspect archived publication dates, compare_vintages to measure revisions between two dates, get_revisions to inspect the full revision triangle matrix across vintages, and compare_series to align and compare 2-5 series point-in-time.",
   },
 );
 

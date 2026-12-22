@@ -20,6 +20,7 @@ export async function GET() {
       "get_vintages",
       "compare_vintages",
       "get_revisions",
+      "compare_series",
     ],
     limits: {
       burst_per_minute: LIMITS.burstPerMinute,

@@ -23,6 +23,7 @@ const MCP_TOOLS = [
   { name: "get_vintages", desc: "Fechas de publicación archivadas de una serie." },
   { name: "compare_vintages", desc: "Diff de revisiones entre dos fechas as_of." },
   { name: "get_revisions", desc: "Matriz de revisiones (revision triangle)." },
+  { name: "compare_series", desc: "Alinea y compara 2 a 5 series point-in-time." },
 ];
 
 const HTTP_METHODS = ["get", "post", "put", "patch", "delete"] as const;
@@ -199,6 +200,9 @@ function buildEndpointCurl(
   if (pathTemplate === "/api/v1/series/{id}/export") {
     return `curl -OJ "${origin}/api/v1/series/ipc/export?format=csv&as_of=2024-02-20"`;
   }
+  if (pathTemplate === "/api/v1/compare") {
+    return `curl "${origin}/api/v1/compare?series=ipc,imacec&as_of=2025-06-30&normalize=index100"`;
+  }
   return `curl "${origin}${samplePath}"`;
 }
 
@@ -265,6 +269,7 @@ npx vintage obs usd_clp --from 2025-01-01 --format csv
 # Vintages, comparación, revisiones y exportación
 npx vintage vintages ipc
 npx vintage compare ipc --as-of 2024-02-20
+npx vintage compare-series ipc imacec --as-of 2025-06-30 --normalize index100 --format table
 npx vintage revisions pib --from 2024-01-01 --format table
 npx vintage export ipc --format csv --as-of 2024-02-20`;
 

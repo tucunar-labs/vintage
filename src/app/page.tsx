@@ -188,6 +188,11 @@ curl "${origin}/api/series/ipc/vintages"`}</pre>
               <code className="inline-code">get_revisions</code> — matriz de
               revisiones (revision triangle) entre vintages archivados.
             </li>
+            <li>
+              <code className="inline-code">compare_series</code> — alinea y
+              compara 2 a 5 series point-in-time (union/intersection,
+              index=100).
+            </li>
           </ul>
         </section>
       </div>
