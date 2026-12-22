@@ -337,6 +337,7 @@ export function buildOpenApiSpec(
                 default: DEFAULT_LIMIT,
               },
             },
+            { $ref: "#/components/parameters/Format" },
           ],
           responses: {
             "200": {
@@ -344,6 +345,13 @@ export function buildOpenApiSpec(
               content: {
                 "application/json": {
                   schema: { $ref: "#/components/schemas/CompareResponse" },
+                },
+                "text/csv": {
+                  schema: {
+                    type: "string",
+                    description:
+                      "RFC 4180 CSV with header: obs_date,<series_1>,<series_2>,...",
+                  },
                 },
               },
             },
