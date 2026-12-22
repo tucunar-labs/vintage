@@ -153,12 +153,14 @@ Tools:
 | `get_vintages` | `series_id` | Every archived publication timestamp and row count |
 | `compare_vintages` | `series_id`, `as_of`, `compare_to?`, `from?`, `to?`, `limit?` | Revision diff between two vintages (deltas, % changes, unpublished periods) |
 | `get_revisions` | `series_id`, `from?`, `to?`, `limit?`, `offset?` | Revision triangle matrix across archived vintages (releases, deltas, counts, summary) |
+| `compare_series` | `series`, `as_of?`, `from?`, `to?`, `align?`, `normalize?`, `limit?` | Align and compare 2–5 series point-in-time (`union` or `intersection`, optional `index100`) |
 
 The `get_observations` tool is the one to use for backtests: passing `as_of`
 returns each period exactly as it was known that day. Use `compare_vintages`
 to quantify how much a series changed between a historical date and a later
-release (or today), and `get_revisions` to inspect the full revision triangle
-across all archived vintages.
+release (or today), `get_revisions` to inspect the full revision triangle
+across all archived vintages, and `compare_series` to align and compare 2–5
+series side by side.
 
 ---
 
@@ -174,6 +176,8 @@ node bin/vintage.mjs obs imacec --as-of 2025-06-30
 node bin/vintage.mjs obs usd_clp --from 2025-01-01 --format csv
 node bin/vintage.mjs vintages ipc
 node bin/vintage.mjs compare ipc --as-of 2024-02-20
+node bin/vintage.mjs compare-series ipc imacec --as-of 2025-06-30 --normalize index100 --format table
+node bin/vintage.mjs compare-series ipc,imacec --align intersection --format csv
 node bin/vintage.mjs revisions pib --from 2024-01-01 --format table
 node bin/vintage.mjs export ipc --format csv --as-of 2024-02-20
 node bin/vintage.mjs export usd_clp --history --format json

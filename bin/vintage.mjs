@@ -16,18 +16,21 @@ Commands:
   obs <series_id>             Query observations (point-in-time or full history)
   vintages <series_id>        List every archived publication date for a series
   compare <series_id>         Compare revisions between --as-of and --to-as-of (or latest)
+  compare-series <id> <id>..  Align and compare 2-5 series point-in-time (space or comma-separated)
   revisions <series_id>       Show the revision triangle matrix for a series
   export <series_id>          Export bulk observations (CSV or JSON)
   help                        Show this help message
 
 Options:
   --base-url <url>            API base URL (env: VINTAGE_BASE_URL, default: ${DEFAULT_BASE_URL})
-  --as-of <date|timestamp>    Point-in-time cutoff for obs / compare / export
+  --as-of <date|timestamp>    Point-in-time cutoff for obs / compare / compare-series / export
   --to-as-of <date|timestamp> Reference cutoff for compare (default: latest revision)
   --from <YYYY-MM-DD>         Lower bound on reference period
   --to <YYYY-MM-DD>           Upper bound on reference period
+  --align <union|intersection> Alignment mode for compare-series (default: union)
+  --normalize <none|index100> Normalization mode for compare-series (default: none)
   --history                   Return all archived vintage rows (obs / export)
-  --format <json|csv|table>   Output format (obs/export: json|csv; revisions: json|table; default: json)
+  --format <json|csv|table>   Output format (obs/export: json|csv; revisions: json|table; compare-series: json|csv|table; default: json)
   --limit <n>                 Maximum rows per request
   --offset <n>                Pagination offset
   -h, --help                  Show this help message
@@ -39,6 +42,8 @@ Examples:
   vintage obs usd_clp --from 2025-01-01 --format csv
   vintage vintages ipc
   vintage compare ipc --as-of 2024-02-20
+  vintage compare-series ipc imacec --as-of 2025-06-30 --normalize index100 --format table
+  vintage compare-series ipc,imacec --align intersection --format csv
   vintage revisions pib --from 2024-01-01 --format table
   vintage export ipc --format csv --as-of 2024-02-20
   vintage export usd_clp --history --format json
@@ -50,6 +55,8 @@ const VALUE_FLAGS = new Set([
   "--to-as-of",
   "--from",
   "--to",
+  "--align",
+  "--normalize",
   "--format",
   "--limit",
   "--offset",
@@ -57,6 +64,10 @@ const VALUE_FLAGS = new Set([
 
 const BOOLEAN_FLAGS = new Set(["--history", "--help", "-h"]);
 const VALID_FORMATS = new Set(["json", "csv", "table"]);
+const VALID_ALIGN_MODES = new Set(["union", "intersection"]);
+const VALID_NORMALIZE_MODES = new Set(["none", "index100"]);
+const MIN_COMPARE_SERIES = 2;
+const MAX_COMPARE_SERIES = 5;
 
 /**
  * Parses CLI argv tokens into a command, positional args, and options.
@@ -69,6 +80,8 @@ export function parseCliArgs(argv) {
     toAsOf: null,
     from: null,
     to: null,
+    align: null,
+    normalize: null,
     history: false,
     format: "json",
     limit: null,
@@ -114,6 +127,22 @@ export function parseCliArgs(argv) {
         case "--to":
           options.to = value;
           break;
+        case "--align":
+          if (!VALID_ALIGN_MODES.has(value)) {
+            throw new Error(
+              `Invalid --align '${value}' (expected 'union' or 'intersection')`,
+            );
+          }
+          options.align = value;
+          break;
+        case "--normalize":
+          if (!VALID_NORMALIZE_MODES.has(value)) {
+            throw new Error(
+              `Invalid --normalize '${value}' (expected 'none' or 'index100')`,
+            );
+          }
+          options.normalize = value;
+          break;
         case "--format":
           if (!VALID_FORMATS.has(value)) {
             throw new Error(
@@ -156,6 +185,29 @@ export function parseCliArgs(argv) {
 
 function normalizeBaseUrl(baseUrl) {
   return baseUrl.replace(/\/+$/, "");
+}
+
+function parseCompareSeriesArgs(args) {
+  const ids = args
+    .flatMap((arg) => arg.split(","))
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+
+  if (ids.length < MIN_COMPARE_SERIES || ids.length > MAX_COMPARE_SERIES) {
+    throw new Error(
+      `compare-series requires between ${MIN_COMPARE_SERIES} and ${MAX_COMPARE_SERIES} series ids`,
+    );
+  }
+
+  const seen = new Set();
+  for (const id of ids) {
+    if (seen.has(id)) {
+      throw new Error(`Duplicate series id: ${id}`);
+    }
+    seen.add(id);
+  }
+
+  return ids;
 }
 
 /**
@@ -248,6 +300,39 @@ export function buildApiUrl(command, args, options) {
       }
       if (options.offset !== null && options.offset !== undefined) {
         url.searchParams.set("offset", String(options.offset));
+      }
+      return url.toString();
+    }
+    case "compare-series": {
+      const ids = parseCompareSeriesArgs(args);
+      if (options.format && !VALID_FORMATS.has(options.format)) {
+        throw new Error(
+          `Invalid --format '${options.format}' for compare-series (expected 'json', 'csv', or 'table')`,
+        );
+      }
+      const url = new URL(`${base}/api/v1/compare`);
+      url.searchParams.set("series", ids.join(","));
+      if (options.asOf) url.searchParams.set("as_of", options.asOf);
+      if (options.from) url.searchParams.set("from", options.from);
+      if (options.to) url.searchParams.set("to", options.to);
+      if (options.align) {
+        if (!VALID_ALIGN_MODES.has(options.align)) {
+          throw new Error(
+            `Invalid --align '${options.align}' (expected 'union' or 'intersection')`,
+          );
+        }
+        url.searchParams.set("align", options.align);
+      }
+      if (options.normalize) {
+        if (!VALID_NORMALIZE_MODES.has(options.normalize)) {
+          throw new Error(
+            `Invalid --normalize '${options.normalize}' (expected 'none' or 'index100')`,
+          );
+        }
+        url.searchParams.set("normalize", options.normalize);
+      }
+      if (options.limit !== null && options.limit !== undefined) {
+        url.searchParams.set("limit", String(options.limit));
       }
       return url.toString();
     }
@@ -455,6 +540,97 @@ export function formatRevisionTable(payload) {
   return `${lines.join("\n")}\n`;
 }
 
+function getCompareSeriesIds(payload) {
+  if (Array.isArray(payload?.series) && payload.series.length > 0) {
+    return payload.series
+      .map((item) => (typeof item === "string" ? item : item?.id))
+      .filter((id) => typeof id === "string" && id.length > 0);
+  }
+  if (Array.isArray(payload?.rows) && payload.rows.length > 0) {
+    return Object.keys(payload.rows[0].values ?? {});
+  }
+  return [];
+}
+
+function csvCell(value) {
+  if (value === null || value === undefined) return "";
+  const text = String(value);
+  return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+/**
+ * Formats a multi-series compare API response as an aligned plain-text table.
+ */
+export function formatCompareSeriesTable(payload) {
+  const ids = getCompareSeriesIds(payload);
+  const lines = [];
+  if (ids.length > 0) {
+    const meta = [
+      `Series: ${ids.join(", ")}`,
+      `Align: ${payload?.align ?? "union"}`,
+      `Normalize: ${payload?.normalize ?? "none"}`,
+    ];
+    if (payload?.as_of) meta.push(`As of: ${payload.as_of}`);
+    lines.push(meta.join(" | "));
+  }
+
+  const summary = payload?.summary;
+  if (summary) {
+    lines.push(
+      `Rows: ${summary.row_count ?? 0} | Overlap: ${summary.overlap_count ?? 0} | Range: ${summary.first_obs ?? "—"} → ${summary.last_obs ?? "—"}`,
+    );
+  }
+
+  const rows = payload?.rows ?? [];
+  if (rows.length === 0) {
+    lines.push("No rows found.");
+    return `${lines.join("\n")}\n`;
+  }
+
+  const headers = ["obs_date", ...ids];
+  const tableRows = rows.map((row) => [
+    row.obs_date,
+    ...ids.map((id) => formatNumber(row.values?.[id])),
+  ]);
+  const widths = headers.map((header, idx) =>
+    Math.max(header.length, ...tableRows.map((row) => row[idx].length)),
+  );
+  const formatRow = (cells) =>
+    cells
+      .map((cell, idx) =>
+        idx === 0 ? cell.padEnd(widths[idx]) : cell.padStart(widths[idx]),
+      )
+      .join("  ");
+
+  lines.push("");
+  lines.push(formatRow(headers));
+  lines.push(widths.map((w) => "-".repeat(w)).join("  "));
+  for (const row of tableRows) {
+    lines.push(formatRow(row));
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+/**
+ * Formats a multi-series compare API response as CSV.
+ */
+export function formatCompareSeriesCsv(payload) {
+  const ids = getCompareSeriesIds(payload);
+  const headers = ["obs_date", ...ids];
+  const lines = [headers.map(csvCell).join(",")];
+  for (const row of payload?.rows ?? []) {
+    const cells = [
+      row.obs_date,
+      ...ids.map((id) => {
+        const value = row.values?.[id];
+        return value === null || value === undefined ? "" : value;
+      }),
+    ];
+    lines.push(cells.map(csvCell).join(","));
+  }
+  return `${lines.join("\n")}\n`;
+}
+
 async function fetchOrThrow(url, fetchImpl) {
   const response = await fetchImpl(url);
   if (!response.ok) {
@@ -557,6 +733,16 @@ export async function runCli(
     if (command === "revisions" && options.format === "table") {
       const payload = await response.json();
       stdout.write(formatRevisionTable(payload));
+      return 0;
+    }
+    if (command === "compare-series" && options.format === "table") {
+      const payload = await response.json();
+      stdout.write(formatCompareSeriesTable(payload));
+      return 0;
+    }
+    if (command === "compare-series" && options.format === "csv") {
+      const payload = await response.json();
+      stdout.write(formatCompareSeriesCsv(payload));
       return 0;
     }
     const text = await response.text();

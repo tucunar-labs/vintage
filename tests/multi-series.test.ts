@@ -31,6 +31,7 @@ vi.mock("@/lib/queries", () => ({
   searchSeries: vi.fn(),
 }));
 
+import { POST as mcpPost } from "@/app/api/mcp/route";
 import { GET as apiIndexGet } from "@/app/api/route";
 import { GET, OPTIONS } from "@/app/api/v1/compare/route";
 
@@ -593,5 +594,255 @@ describe("GET /api/v1/compare", () => {
     const body = await response.json();
     const paths = body.endpoints.map((ep: { path: string }) => ep.path);
     expect(paths).toContain("/api/v1/compare");
+  });
+});
+
+async function callMcp(body: Record<string, unknown>) {
+  const request = new Request("https://vintage.test/api/mcp", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+    },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, ...body }),
+  });
+  const response = await mcpPost(request);
+  const contentType = response.headers.get("content-type") ?? "";
+  const raw = await response.text();
+  const payload = contentType.includes("text/event-stream")
+    ? JSON.parse(
+        raw
+          .split("\n")
+          .filter((line) => line.startsWith("data: "))
+          .map((line) => line.slice(6))
+          .join("\n"),
+      )
+    : JSON.parse(raw);
+  return { response, payload };
+}
+
+describe("MCP compare_series tool and API index", () => {
+  const fakeSql = { tag: "fake-sql" };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockGetDb.mockReturnValue(fakeSql);
+    mockGuard.mockResolvedValue(null);
+    mockGetSeries.mockImplementation(async (_sql: unknown, id: string) =>
+      makeSeries(id),
+    );
+    mockGetObservations.mockImplementation(
+      async (_sql: unknown, query: { seriesId: string }) => {
+        if (query.seriesId === "ipc") {
+          return [
+            makeObs("ipc", "2024-01-01", 100),
+            makeObs("ipc", "2024-02-01", 110),
+          ];
+        }
+        if (query.seriesId === "imacec") {
+          return [
+            makeObs("imacec", "2024-01-01", 50),
+            makeObs("imacec", "2024-03-01", 60),
+          ];
+        }
+        return [makeObs(query.seriesId, "2024-01-01", 200)];
+      },
+    );
+  });
+
+  it("registers compare_series in /api mcp_tools index", async () => {
+    const response = await apiIndexGet();
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.mcp_tools).toContain("compare_series");
+  });
+
+  it("exposes compare_series in MCP tools/list", async () => {
+    const { response, payload } = await callMcp({ method: "tools/list" });
+    expect(response.status).toBe(200);
+    const names = payload.result.tools.map((t: { name: string }) => t.name);
+    expect(names).toContain("compare_series");
+  });
+
+  it("aligns series, forwards params, and applies index100 normalization", async () => {
+    const { response, payload } = await callMcp({
+      method: "tools/call",
+      params: {
+        name: "compare_series",
+        arguments: {
+          series: ["ipc", "imacec"],
+          as_of: "2024-05-01",
+          from: "2024-01-01",
+          to: "2024-12-31",
+          align: "union",
+          normalize: "index100",
+          limit: 500,
+        },
+      },
+    });
+    expect(response.status).toBe(200);
+    expect(payload.result.isError).not.toBe(true);
+    expect(mockGetSeries).toHaveBeenCalledWith(fakeSql, "ipc");
+    expect(mockGetSeries).toHaveBeenCalledWith(fakeSql, "imacec");
+    expect(mockGetObservations).toHaveBeenCalledWith(fakeSql, {
+      seriesId: "ipc",
+      from: "2024-01-01",
+      to: "2024-12-31",
+      asOf: "2024-05-01",
+      limit: 500,
+      offset: 0,
+    });
+    expect(mockGetObservations).toHaveBeenCalledWith(fakeSql, {
+      seriesId: "imacec",
+      from: "2024-01-01",
+      to: "2024-12-31",
+      asOf: "2024-05-01",
+      limit: 500,
+      offset: 0,
+    });
+
+    const data = JSON.parse(payload.result.content[0].text);
+    expect(data.series.map((s: SeriesSummary) => s.id)).toEqual([
+      "ipc",
+      "imacec",
+    ]);
+    expect(data.as_of).toBe("2024-05-01");
+    expect(data.from).toBe("2024-01-01");
+    expect(data.to).toBe("2024-12-31");
+    expect(data.align).toBe("union");
+    expect(data.normalize).toBe("index100");
+    expect(data.limit).toBe(500);
+    expect(data.base).toEqual({
+      ipc: { obs_date: "2024-01-01", value: 100 },
+      imacec: { obs_date: "2024-01-01", value: 50 },
+    });
+    expect(data.count).toBe(3);
+    expect(data.rows).toEqual([
+      { obs_date: "2024-01-01", values: { ipc: 100, imacec: 100 } },
+      { obs_date: "2024-02-01", values: { ipc: 110, imacec: null } },
+      { obs_date: "2024-03-01", values: { ipc: null, imacec: 120 } },
+    ]);
+    expect(data.summary).toEqual({
+      series_count: 2,
+      row_count: 3,
+      first_obs: "2024-01-01",
+      last_obs: "2024-03-01",
+      overlap_count: 1,
+    });
+  });
+
+  it("supports align=intersection and defaults normalize=none and limit=1000", async () => {
+    const { response, payload } = await callMcp({
+      method: "tools/call",
+      params: {
+        name: "compare_series",
+        arguments: {
+          series: ["ipc", "imacec"],
+          align: "intersection",
+        },
+      },
+    });
+    expect(response.status).toBe(200);
+    expect(payload.result.isError).not.toBe(true);
+    expect(mockGetObservations).toHaveBeenCalledWith(fakeSql, {
+      seriesId: "ipc",
+      from: null,
+      to: null,
+      asOf: null,
+      limit: 1_000,
+      offset: 0,
+    });
+
+    const data = JSON.parse(payload.result.content[0].text);
+    expect(data.align).toBe("intersection");
+    expect(data.normalize).toBe("none");
+    expect(data.limit).toBe(1_000);
+    expect(data.as_of).toBeNull();
+    expect(data.base).toEqual({ ipc: null, imacec: null });
+    expect(data.rows).toEqual([
+      { obs_date: "2024-01-01", values: { ipc: 100, imacec: 50 } },
+    ]);
+  });
+
+  it("returns isError for unknown series", async () => {
+    mockGetSeries.mockImplementation(async (_sql: unknown, id: string) =>
+      id === "missing" ? null : makeSeries(id),
+    );
+    const { response, payload } = await callMcp({
+      method: "tools/call",
+      params: {
+        name: "compare_series",
+        arguments: { series: ["ipc", "missing"] },
+      },
+    });
+    expect(response.status).toBe(200);
+    expect(payload.result.isError).toBe(true);
+    expect(payload.result.content[0].text).toBe("Unknown series: missing");
+    expect(mockGetObservations).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid series count, duplicates, dates, align, and normalize", async () => {
+    const cases: Array<{ args: Record<string, unknown>; match: RegExp }> = [
+      { args: { series: ["ipc"] }, match: /between 2 and 5/ },
+      {
+        args: { series: ["s1", "s2", "s3", "s4", "s5", "s6"] },
+        match: /between 2 and 5/,
+      },
+      { args: { series: ["ipc", "ipc"] }, match: /Duplicate series id: ipc/ },
+      {
+        args: { series: ["ipc", "imacec"], from: "2024/01/01" },
+        match: /YYYY-MM-DD/,
+      },
+      {
+        args: { series: ["ipc", "imacec"], to: "bad-date" },
+        match: /YYYY-MM-DD/,
+      },
+      {
+        args: { series: ["ipc", "imacec"], as_of: "not-a-date" },
+        match: /Invalid as_of|Invalid date/i,
+      },
+      {
+        args: { series: ["ipc", "imacec"], align: "outer" },
+        match: /align|enum|union/i,
+      },
+      {
+        args: { series: ["ipc", "imacec"], normalize: "zscore" },
+        match: /normalize|enum|index100/i,
+      },
+    ];
+
+    for (const tc of cases) {
+      const { response, payload } = await callMcp({
+        method: "tools/call",
+        params: {
+          name: "compare_series",
+          arguments: tc.args,
+        },
+      });
+      expect(response.status).toBe(200);
+      expect(
+        payload.result.isError,
+        `expected isError for ${JSON.stringify(tc.args)}`,
+      ).toBe(true);
+      expect(payload.result.content[0].text).toMatch(tc.match);
+    }
+    expect(mockGetSeries).not.toHaveBeenCalled();
+    expect(mockGetObservations).not.toHaveBeenCalled();
+  });
+
+  it("returns isError when the database throws", async () => {
+    mockGetDb.mockImplementation(() => {
+      throw new Error("DATABASE_URL is not set");
+    });
+    const { response, payload } = await callMcp({
+      method: "tools/call",
+      params: {
+        name: "compare_series",
+        arguments: { series: ["ipc", "imacec"] },
+      },
+    });
+    expect(response.status).toBe(200);
+    expect(payload.result.isError).toBe(true);
+    expect(payload.result.content[0].text).toBe("DATABASE_URL is not set");
   });
 });

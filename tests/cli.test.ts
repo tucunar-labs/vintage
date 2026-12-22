@@ -6,6 +6,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   buildApiUrl,
   diffObservations,
+  formatCompareSeriesCsv,
+  formatCompareSeriesTable,
   formatRevisionTable,
   parseCliArgs,
   runCli,
@@ -109,6 +111,46 @@ describe("CLI argument parsing", () => {
       limit: 500,
     });
   });
+
+  it("parses compare-series subcommand and validates align/normalize flags", () => {
+    const cmp = parseCliArgs([
+      "compare-series",
+      "ipc",
+      "imacec",
+      "--as-of",
+      "2024-05-01",
+      "--from",
+      "2024-01-01",
+      "--to",
+      "2024-12-31",
+      "--align",
+      "intersection",
+      "--normalize",
+      "index100",
+      "--limit",
+      "200",
+      "--format",
+      "table",
+    ]);
+    expect(cmp.command).toBe("compare-series");
+    expect(cmp.args).toEqual(["ipc", "imacec"]);
+    expect(cmp.options).toMatchObject({
+      asOf: "2024-05-01",
+      from: "2024-01-01",
+      to: "2024-12-31",
+      align: "intersection",
+      normalize: "index100",
+      limit: 200,
+      format: "table",
+    });
+
+    expect(() =>
+      parseCliArgs(["compare-series", "ipc", "imacec", "--align", "outer"]),
+    ).toThrow(/align/);
+    expect(() =>
+      parseCliArgs(["compare-series", "ipc", "imacec", "--normalize", "zscore"]),
+    ).toThrow(/normalize/);
+  });
 });
 
 describe("buildApiUrl", () => {
@@ -173,12 +215,47 @@ describe("buildApiUrl", () => {
     ).toBe(
       "https://example.test/api/v1/series/usd_clp/export?history=true&limit=1000",
     );
+    expect(
+      buildApiUrl("compare-series", ["ipc", "imacec"], {
+        ...base,
+        asOf: "2024-05-01",
+        from: "2024-01-01",
+        to: "2024-12-31",
+        align: "intersection",
+        normalize: "index100",
+        limit: 500,
+        format: "table",
+      }),
+    ).toBe(
+      "https://example.test/api/v1/compare?series=ipc%2Cimacec&as_of=2024-05-01&from=2024-01-01&to=2024-12-31&align=intersection&normalize=index100&limit=500",
+    );
+    expect(
+      buildApiUrl("compare-series", ["ipc,imacec,pib"], base),
+    ).toBe("https://example.test/api/v1/compare?series=ipc%2Cimacec%2Cpib");
   });
 
   it("validates command-specific series_id and format constraints", () => {
     const base = { baseUrl: "https://example.test/" };
     expect(() => buildApiUrl("revisions", [], base)).toThrow(/series_id/);
     expect(() => buildApiUrl("export", [], base)).toThrow(/series_id/);
+    expect(() => buildApiUrl("compare-series", [], base)).toThrow(
+      /between 2 and 5/,
+    );
+    expect(() => buildApiUrl("compare-series", ["ipc"], base)).toThrow(
+      /between 2 and 5/,
+    );
+    expect(() =>
+      buildApiUrl("compare-series", ["s1", "s2", "s3", "s4", "s5", "s6"], base),
+    ).toThrow(/between 2 and 5/);
+    expect(() => buildApiUrl("compare-series", ["ipc", "ipc"], base)).toThrow(
+      /Duplicate series id: ipc/,
+    );
+    expect(() =>
+      buildApiUrl("compare-series", ["ipc", "imacec"], {
+        ...base,
+        format: "xml",
+      }),
+    ).toThrow(/format/);
     expect(() => buildApiUrl("obs", ["ipc"], { ...base, format: "table" })).toThrow(
       /format/,
     );
@@ -246,6 +323,69 @@ describe("formatRevisionTable", () => {
     });
     expect(table).toContain("Series: pib (CLP)");
     expect(table).toContain("No periods found.");
+  });
+});
+
+describe("formatCompareSeriesTable and formatCompareSeriesCsv", () => {
+  const samplePayload = {
+    series: [{ id: "ipc" }, { id: "imacec" }],
+    as_of: "2024-05-01",
+    align: "union",
+    normalize: "index100",
+    summary: {
+      series_count: 2,
+      row_count: 3,
+      first_obs: "2024-01-01",
+      last_obs: "2024-03-01",
+      overlap_count: 1,
+    },
+    rows: [
+      { obs_date: "2024-01-01", values: { ipc: 100, imacec: 100 } },
+      { obs_date: "2024-02-01", values: { ipc: 110, imacec: null } },
+      { obs_date: "2024-03-01", values: { ipc: null, imacec: 120 } },
+    ],
+  };
+
+  it("renders aligned table with headers, summary, and null placeholders", () => {
+    const table = formatCompareSeriesTable(samplePayload);
+    expect(table).toContain(
+      "Series: ipc, imacec | Align: union | Normalize: index100 | As of: 2024-05-01",
+    );
+    expect(table).toContain(
+      "Rows: 3 | Overlap: 1 | Range: 2024-01-01 → 2024-03-01",
+    );
+    expect(table).toContain("obs_date");
+    expect(table).toContain("2024-02-01");
+    expect(table).toContain("110");
+    expect(table).toContain("120");
+    expect(table).toContain("—");
+  });
+
+  it("handles empty rows in table output", () => {
+    const table = formatCompareSeriesTable({
+      ...samplePayload,
+      rows: [],
+      summary: {
+        series_count: 2,
+        row_count: 0,
+        first_obs: null,
+        last_obs: null,
+        overlap_count: 0,
+      },
+    });
+    expect(table).toContain("No rows found.");
+  });
+
+  it("renders CSV with obs_date header and blank cells for nulls", () => {
+    expect(formatCompareSeriesCsv(samplePayload)).toBe(
+      [
+        "obs_date,ipc,imacec",
+        "2024-01-01,100,100",
+        "2024-02-01,110,",
+        "2024-03-01,,120",
+        "",
+      ].join("\n"),
+    );
   });
 });
 
@@ -370,6 +510,54 @@ describe("runCli end-to-end against HTTP server", () => {
                 value: 0.2,
                 published_at: "2024-02-05T00:00:00.000Z",
                 source_url: null,
+              },
+            ],
+          }),
+        );
+        return;
+      }
+      if (url.pathname === "/api/v1/compare") {
+        const seriesParam = url.searchParams.get("series") ?? "";
+        const ids = seriesParam.split(",").filter(Boolean);
+        if (ids.includes("missing")) {
+          res.writeHead(404, { "content-type": "application/json" });
+          res.end(JSON.stringify({ error: "Unknown series: missing" }));
+          return;
+        }
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            series: ids.map((id) => ({ id, unit: "index" })),
+            as_of: url.searchParams.get("as_of"),
+            from: url.searchParams.get("from"),
+            to: url.searchParams.get("to"),
+            align: url.searchParams.get("align") ?? "union",
+            normalize: url.searchParams.get("normalize") ?? "none",
+            limit: Number(url.searchParams.get("limit") ?? 1000),
+            base: Object.fromEntries(
+              ids.map((id) => [
+                id,
+                url.searchParams.get("normalize") === "index100"
+                  ? { obs_date: "2024-01-01", value: 100 }
+                  : null,
+              ]),
+            ),
+            count: 2,
+            summary: {
+              series_count: ids.length,
+              row_count: 2,
+              first_obs: "2024-01-01",
+              last_obs: "2024-02-01",
+              overlap_count: 1,
+            },
+            rows: [
+              {
+                obs_date: "2024-01-01",
+                values: Object.fromEntries(ids.map((id) => [id, 100])),
+              },
+              {
+                obs_date: "2024-02-01",
+                values: { [ids[0]]: 110, [ids[1]]: null },
               },
             ],
           }),
@@ -532,10 +720,106 @@ describe("runCli end-to-end against HTTP server", () => {
     });
   });
 
+  it("executes compare-series (json, table, csv) and handles invalid/missing series", async () => {
+    const jsonOut = createBuffer();
+    const jsonErr = createBuffer();
+    const jsonCode = await runCli(
+      [
+        "compare-series",
+        "ipc",
+        "imacec",
+        "--as-of",
+        "2024-05-01",
+        "--from",
+        "2024-01-01",
+        "--to",
+        "2024-12-31",
+        "--align",
+        "union",
+        "--normalize",
+        "index100",
+        "--limit",
+        "250",
+        "--base-url",
+        baseUrl,
+      ],
+      { stdout: jsonOut.stream, stderr: jsonErr.stream },
+    );
+    expect(jsonCode).toBe(0);
+    const payload = JSON.parse(jsonOut.read());
+    expect(payload.series.map((s: { id: string }) => s.id)).toEqual([
+      "ipc",
+      "imacec",
+    ]);
+    expect(payload.as_of).toBe("2024-05-01");
+    expect(payload.from).toBe("2024-01-01");
+    expect(payload.to).toBe("2024-12-31");
+    expect(payload.align).toBe("union");
+    expect(payload.normalize).toBe("index100");
+    expect(payload.limit).toBe(250);
+
+    const tableOut = createBuffer();
+    const tableErr = createBuffer();
+    const tableCode = await runCli(
+      [
+        "compare-series",
+        "ipc,imacec",
+        "--format",
+        "table",
+        "--base-url",
+        baseUrl,
+      ],
+      { stdout: tableOut.stream, stderr: tableErr.stream },
+    );
+    expect(tableCode).toBe(0);
+    expect(tableOut.read()).toContain("Series: ipc, imacec");
+    expect(tableOut.read()).toContain("2024-02-01");
+    expect(tableOut.read()).toContain("—");
+
+    const csvOut = createBuffer();
+    const csvErr = createBuffer();
+    const csvCode = await runCli(
+      [
+        "compare-series",
+        "ipc",
+        "imacec",
+        "--format",
+        "csv",
+        "--base-url",
+        baseUrl,
+      ],
+      { stdout: csvOut.stream, stderr: csvErr.stream },
+    );
+    expect(csvCode).toBe(0);
+    expect(csvOut.read()).toBe(
+      "obs_date,ipc,imacec\n2024-01-01,100,100\n2024-02-01,110,\n",
+    );
+
+    const badCountOut = createBuffer();
+    const badCountErr = createBuffer();
+    const badCountCode = await runCli(
+      ["compare-series", "ipc", "--base-url", baseUrl],
+      { stdout: badCountOut.stream, stderr: badCountErr.stream },
+    );
+    expect(badCountCode).toBe(1);
+    expect(badCountErr.read()).toContain("between 2 and 5");
+
+    const missingOut = createBuffer();
+    const missingErr = createBuffer();
+    const missingCode = await runCli(
+      ["compare-series", "ipc", "missing", "--base-url", baseUrl],
+      { stdout: missingOut.stream, stderr: missingErr.stream },
+    );
+    expect(missingCode).toBe(1);
+    expect(missingErr.read()).toContain("HTTP 404");
+    expect(missingErr.read()).toContain("Unknown series: missing");
+  });
+
   it("prints help text and exits 0 when invoked as a standalone binary", async () => {
     const { stdout } = await execFileAsync(process.execPath, [CLI_PATH, "--help"]);
     expect(stdout).toContain("vintage — point-in-time macroeconomic data CLI");
     expect(stdout).toContain("compare <series_id>");
+    expect(stdout).toContain("compare-series <id> <id>..");
     expect(stdout).toContain("revisions <series_id>");
     expect(stdout).toContain("export <series_id>");
   });
