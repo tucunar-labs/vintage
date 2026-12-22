@@ -506,7 +506,24 @@ a:hover {
   gap: 6px;
 }
 
+.revision-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.revision-subhead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+}
+
 .chip-btn {
+  display: inline-flex;
+  align-items: center;
   font-family: var(--mono);
   font-size: 0.72rem;
   color: var(--muted);
@@ -515,6 +532,7 @@ a:hover {
   border-radius: 4px;
   padding: 4px 8px;
   cursor: pointer;
+  text-decoration: none;
   transition: border-color 0.12s ease, color 0.12s ease,
     background-color 0.12s ease;
 }
@@ -522,12 +540,18 @@ a:hover {
 .chip-btn:hover {
   color: var(--text);
   border-color: var(--accent);
+  text-decoration: none;
 }
 
-.chip-btn[aria-pressed="true"] {
+.chip-btn[aria-pressed="true"],
+.tab-btn[aria-selected="true"] {
   color: var(--accent);
   border-color: var(--accent);
   background: var(--accent-soft);
+}
+
+.tab-btn {
+  font-weight: 500;
 }
 
 .table-wrap {
@@ -577,6 +601,51 @@ a:hover {
 
 .revision-table .neg {
   color: var(--accent-2);
+}
+
+.matrix-date {
+  color: var(--muted);
+  font-size: 0.68rem;
+  line-height: 1.25;
+}
+
+.period-toggle {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.period-toggle:hover {
+  text-decoration: underline;
+}
+
+.matrix-detail-row td {
+  background: var(--panel-2);
+  padding: 10px 12px;
+}
+
+.matrix-detail-title {
+  color: var(--muted);
+  font-size: 0.72rem;
+  margin-bottom: 6px;
+}
+
+.matrix-subtable {
+  border: 1px solid var(--border);
+  background: var(--panel);
+}
+
+.matrix-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
 }
 
 .query-bar-head span {

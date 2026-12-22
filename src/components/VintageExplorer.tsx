@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { compareVintages } from "@/lib/compare";
-import type { SeriesSummary } from "@/lib/types";
 import { formatDate, formatMonth } from "@/lib/format";
+import { buildRevisionMatrix } from "@/lib/revisions";
+import type { SeriesSummary } from "@/lib/types";
 
 export interface HistoryRow {
   obs_date: string;
@@ -85,7 +86,16 @@ export default function VintageExplorer({
   const [error, setError] = useState<string | null>(null);
   const [stepIndex, setStepIndex] = useState(0);
   const [showRevisions, setShowRevisions] = useState(true);
+  const [revisionTab, setRevisionTab] = useState<"compare" | "matrix">(
+    "compare",
+  );
   const [sortBy, setSortBy] = useState<"date" | "delta">("date");
+  const [matrixSortBy, setMatrixSortBy] = useState<"date" | "delta" | "count">(
+    "date",
+  );
+  const [matrixOnlyRevised, setMatrixOnlyRevised] = useState(false);
+  const [showAllMatrixRows, setShowAllMatrixRows] = useState(false);
+  const [expandedPeriod, setExpandedPeriod] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [origin, setOrigin] = useState("https://vintage-gray-one.vercel.app");
 
@@ -196,7 +206,43 @@ export default function VintageExplorer({
     return list.slice(0, 25);
   }, [comparison.revisions, sortBy]);
 
+  const revisionMatrix = useMemo(() => buildRevisionMatrix(rows), [rows]);
+
+  const filteredMatrixPeriods = useMemo(() => {
+    const base = matrixOnlyRevised
+      ? revisionMatrix.periods.filter((period) => period.revised)
+      : revisionMatrix.periods;
+    const list = [...base];
+    if (matrixSortBy === "delta") {
+      list.sort((a, b) => Math.abs(b.total_delta) - Math.abs(a.total_delta));
+    } else if (matrixSortBy === "count") {
+      list.sort(
+        (a, b) =>
+          b.revision_count - a.revision_count ||
+          Math.abs(b.total_delta) - Math.abs(a.total_delta),
+      );
+    } else {
+      list.sort((a, b) => b.obs_date.localeCompare(a.obs_date));
+    }
+    return list;
+  }, [revisionMatrix.periods, matrixOnlyRevised, matrixSortBy]);
+
+  const displayedMatrixPeriods = useMemo(
+    () =>
+      showAllMatrixRows
+        ? filteredMatrixPeriods
+        : filteredMatrixPeriods.slice(0, 25),
+    [filteredMatrixPeriods, showAllMatrixRows],
+  );
+
   const asOfDate = asOf ? asOf.slice(0, 10) : null;
+  const encodedId = encodeURIComponent(selectedId);
+  const exportCsvUrl = asOfDate
+    ? `/api/v1/series/${encodedId}/export?format=csv&as_of=${encodeURIComponent(asOfDate)}`
+    : `/api/v1/series/${encodedId}/export?format=csv`;
+  const exportJsonUrl = asOfDate
+    ? `/api/v1/series/${encodedId}/export?format=json&as_of=${encodeURIComponent(asOfDate)}`
+    : `/api/v1/series/${encodedId}/export?format=json`;
   const deepLinkUrl = asOfDate ? `${origin}/?as_of=${asOfDate}` : origin;
   const curlCommand = asOfDate
     ? `curl "${origin}/api/series/${selectedId}/observations?as_of=${asOfDate}"`
@@ -299,7 +345,11 @@ export default function VintageExplorer({
             type="button"
             className="series-item"
             aria-pressed={item.id === selectedId}
-            onClick={() => setSelectedId(item.id)}
+            onClick={() => {
+              setSelectedId(item.id);
+              setExpandedPeriod(null);
+              setShowAllMatrixRows(false);
+            }}
           >
             <span className="name">{item.name}</span>
             <span className="meta">
@@ -480,106 +530,442 @@ export default function VintageExplorer({
 
               <div className="revision-box">
                 <div className="revision-head">
-                  <div>
-                    <strong>Comparación de revisiones</strong>
-                    <span className="status" style={{ marginLeft: 10 }}>
-                      {comparison.revised_count} revisados ·{" "}
-                      {comparison.unpublished_count} aún no publicados al{" "}
-                      {asOf ? asOf.slice(0, 10) : "—"}
-                    </span>
+                  <div className="revision-tabs" role="tablist" aria-label="Vistas de revisiones">
+                    <button
+                      type="button"
+                      id="tab-compare"
+                      role="tab"
+                      aria-selected={revisionTab === "compare"}
+                      aria-controls="revision-panel"
+                      className="chip-btn tab-btn"
+                      onClick={() => {
+                        setRevisionTab("compare");
+                        setShowRevisions(true);
+                      }}
+                    >
+                      Comparación de revisiones
+                    </button>
+                    <button
+                      type="button"
+                      id="tab-matrix"
+                      role="tab"
+                      aria-selected={revisionTab === "matrix"}
+                      aria-controls="revision-panel"
+                      className="chip-btn tab-btn"
+                      onClick={() => {
+                        setRevisionTab("matrix");
+                        setShowRevisions(true);
+                      }}
+                    >
+                      Triángulo de revisiones
+                    </button>
                   </div>
-                  {comparison.revised_count > 0 ? (
-                    <div className="revision-actions">
-                      <button
-                        type="button"
-                        className="chip-btn"
-                        aria-pressed={sortBy === "date"}
-                        onClick={() => setSortBy("date")}
-                      >
-                        Más recientes
-                      </button>
-                      <button
-                        type="button"
-                        className="chip-btn"
-                        aria-pressed={sortBy === "delta"}
-                        onClick={() => setSortBy("delta")}
-                      >
-                        Mayor |Δ|
-                      </button>
-                      <button
-                        type="button"
-                        className="chip-btn"
-                        onClick={() => setShowRevisions((open) => !open)}
-                      >
-                        {showRevisions ? "Ocultar tabla" : "Ver tabla"}
-                      </button>
-                    </div>
-                  ) : null}
+                  <div className="revision-actions">
+                    <button
+                      type="button"
+                      className="chip-btn"
+                      aria-expanded={showRevisions}
+                      onClick={() => setShowRevisions((open) => !open)}
+                    >
+                      {showRevisions ? "Ocultar tabla" : "Ver tabla"}
+                    </button>
+                  </div>
                 </div>
 
-                {comparison.revised_count === 0 ? (
-                  <p className="sub" style={{ margin: "6px 0 0" }}>
-                    No hay diferencias entre la versión conocida al{" "}
-                    {asOf ? asOf.slice(0, 10) : "—"} y la última revisión en los{" "}
-                    {comparison.overlapping_periods} períodos ya publicados.
-                  </p>
-                ) : showRevisions ? (
-                  <>
-                    <div className="table-wrap">
-                      <table className="revision-table">
-                        <thead>
-                          <tr>
-                            <th>Período</th>
-                            <th className="num">
-                              Al {asOf ? asOf.slice(0, 10) : "—"}
-                            </th>
-                            <th className="num">Hoy</th>
-                            <th className="num">Δ</th>
-                            <th className="num">Δ %</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {displayedRevisions.map((rev) => (
-                            <tr key={rev.obs_date}>
-                              <td>{rev.obs_date}</td>
-                              <td className="num">
-                                {formatNumber(rev.as_of_value)}
-                              </td>
-                              <td className="num">
-                                {formatNumber(rev.compare_value)}
-                              </td>
-                              <td
-                                className={`num ${rev.delta >= 0 ? "pos" : "neg"}`}
+                <div
+                  id="revision-panel"
+                  role="tabpanel"
+                  aria-labelledby={
+                    revisionTab === "compare" ? "tab-compare" : "tab-matrix"
+                  }
+                >
+                  {revisionTab === "compare" ? (
+                    <>
+                      <div className="revision-subhead">
+                        <span className="status">
+                          {comparison.revised_count} revisados ·{" "}
+                          {comparison.unpublished_count} aún no publicados al{" "}
+                          {asOfDate ?? "—"}
+                        </span>
+                        {comparison.revised_count > 0 ? (
+                          <div className="revision-actions">
+                            <button
+                              type="button"
+                              className="chip-btn"
+                              aria-pressed={sortBy === "date"}
+                              onClick={() => setSortBy("date")}
+                            >
+                              Más recientes
+                            </button>
+                            <button
+                              type="button"
+                              className="chip-btn"
+                              aria-pressed={sortBy === "delta"}
+                              onClick={() => setSortBy("delta")}
+                            >
+                              Mayor |Δ|
+                            </button>
+                          </div>
+                        ) : null}
+                      </div>
+
+                      {comparison.revised_count === 0 ? (
+                        <p className="sub" style={{ margin: "6px 0 0" }}>
+                          No hay diferencias entre la versión conocida al{" "}
+                          {asOfDate ?? "—"} y la última revisión en los{" "}
+                          {comparison.overlapping_periods} períodos ya
+                          publicados.
+                        </p>
+                      ) : showRevisions ? (
+                        <>
+                          <div className="table-wrap">
+                            <table className="revision-table">
+                              <thead>
+                                <tr>
+                                  <th>Período</th>
+                                  <th className="num">Al {asOfDate ?? "—"}</th>
+                                  <th className="num">Hoy</th>
+                                  <th className="num">Δ</th>
+                                  <th className="num">Δ %</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {displayedRevisions.map((rev) => (
+                                  <tr key={rev.obs_date}>
+                                    <td>{rev.obs_date}</td>
+                                    <td className="num">
+                                      {formatNumber(rev.as_of_value)}
+                                    </td>
+                                    <td className="num">
+                                      {formatNumber(rev.compare_value)}
+                                    </td>
+                                    <td
+                                      className={`num ${rev.delta >= 0 ? "pos" : "neg"}`}
+                                    >
+                                      {rev.delta >= 0 ? "+" : ""}
+                                      {formatNumber(rev.delta)}
+                                    </td>
+                                    <td className="num">
+                                      {rev.pct_change === null
+                                        ? "—"
+                                        : `${rev.pct_change >= 0 ? "+" : ""}${formatNumber(rev.pct_change)}%`}
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                          {comparison.revised_count >
+                          displayedRevisions.length ? (
+                            <p className="sub" style={{ margin: "8px 0 0" }}>
+                              Mostrando {displayedRevisions.length} de{" "}
+                              {comparison.revised_count} revisiones. Usa la API,
+                              CLI o{" "}
+                              <code className="inline-code">
+                                compare_vintages
+                              </code>{" "}
+                              en MCP para ver el detalle completo.
+                            </p>
+                          ) : null}
+                        </>
+                      ) : null}
+                    </>
+                  ) : (
+                    <>
+                      <div className="revision-subhead">
+                        <span className="status">
+                          {revisionMatrix.summary.revised_period_count} de{" "}
+                          {revisionMatrix.summary.period_count} períodos
+                          revisados · {revisionMatrix.summary.total_revisions}{" "}
+                          revisiones · {revisionMatrix.summary.vintage_count}{" "}
+                          vintages
+                          {revisionMatrix.summary.max_abs_delta !== null &&
+                          revisionMatrix.summary.revised_period_count > 0
+                            ? ` · máx |Δ| ${formatNumber(revisionMatrix.summary.max_abs_delta)}`
+                            : ""}
+                        </span>
+                        {revisionMatrix.periods.length > 0 ? (
+                          <div className="revision-actions">
+                            <button
+                              type="button"
+                              className="chip-btn"
+                              aria-pressed={matrixSortBy === "date"}
+                              onClick={() => setMatrixSortBy("date")}
+                            >
+                              Más recientes
+                            </button>
+                            <button
+                              type="button"
+                              className="chip-btn"
+                              aria-pressed={matrixSortBy === "delta"}
+                              onClick={() => setMatrixSortBy("delta")}
+                            >
+                              Mayor |Δ|
+                            </button>
+                            <button
+                              type="button"
+                              className="chip-btn"
+                              aria-pressed={matrixSortBy === "count"}
+                              onClick={() => setMatrixSortBy("count")}
+                            >
+                              Más revisiones
+                            </button>
+                            {revisionMatrix.summary.revised_period_count > 0 ? (
+                              <button
+                                type="button"
+                                className="chip-btn"
+                                aria-pressed={matrixOnlyRevised}
+                                onClick={() =>
+                                  setMatrixOnlyRevised((only) => !only)
+                                }
                               >
-                                {rev.delta >= 0 ? "+" : ""}
-                                {formatNumber(rev.delta)}
-                              </td>
-                              <td className="num">
-                                {rev.pct_change === null
-                                  ? "—"
-                                  : `${rev.pct_change >= 0 ? "+" : ""}${formatNumber(rev.pct_change)}%`}
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                    {comparison.revised_count > displayedRevisions.length ? (
-                      <p className="sub" style={{ margin: "8px 0 0" }}>
-                        Mostrando {displayedRevisions.length} de{" "}
-                        {comparison.revised_count} revisiones. Usa la API, CLI o{" "}
-                        <code className="inline-code">compare_vintages</code> en
-                        MCP para ver el detalle completo.
-                      </p>
-                    ) : null}
-                  </>
-                ) : null}
+                                Solo revisados
+                              </button>
+                            ) : null}
+                          </div>
+                        ) : null}
+                      </div>
+
+                      {filteredMatrixPeriods.length === 0 ? (
+                        <p className="sub" style={{ margin: "6px 0 0" }}>
+                          {matrixOnlyRevised
+                            ? "Ningún período ha sido revisado en el historial cargado."
+                            : "No hay observaciones cargadas para construir la matriz."}
+                        </p>
+                      ) : showRevisions ? (
+                        <>
+                          <div className="table-wrap">
+                            <table className="revision-table">
+                              <thead>
+                                <tr>
+                                  <th>Período</th>
+                                  <th className="num">1ª publicación</th>
+                                  <th className="num">Última revisión</th>
+                                  <th className="num">Δ total</th>
+                                  <th className="num">% rev.</th>
+                                  <th className="num">Revisiones</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {displayedMatrixPeriods.map((period) => {
+                                  const isExpanded =
+                                    expandedPeriod === period.obs_date;
+                                  const hasHistory = period.vintages.length > 1;
+                                  const deltaClass =
+                                    period.total_delta > 0
+                                      ? "pos"
+                                      : period.total_delta < 0
+                                        ? "neg"
+                                        : "";
+                                  return (
+                                    <Fragment key={period.obs_date}>
+                                      <tr>
+                                        <td>
+                                          {hasHistory ? (
+                                            <button
+                                              type="button"
+                                              className="period-toggle"
+                                              aria-expanded={isExpanded}
+                                              onClick={() =>
+                                                setExpandedPeriod((current) =>
+                                                  current === period.obs_date
+                                                    ? null
+                                                    : period.obs_date,
+                                                )
+                                              }
+                                            >
+                                              <span aria-hidden="true">
+                                                {isExpanded ? "▾" : "▸"}
+                                              </span>{" "}
+                                              {period.obs_date}
+                                            </button>
+                                          ) : (
+                                            period.obs_date
+                                          )}
+                                        </td>
+                                        <td className="num">
+                                          <div>
+                                            {formatNumber(
+                                              period.first_release.value,
+                                            )}
+                                          </div>
+                                          <div className="matrix-date">
+                                            {period.first_release.published_at.slice(
+                                              0,
+                                              10,
+                                            )}
+                                          </div>
+                                        </td>
+                                        <td className="num">
+                                          <div>
+                                            {formatNumber(
+                                              period.latest_release.value,
+                                            )}
+                                          </div>
+                                          <div className="matrix-date">
+                                            {period.latest_release.published_at.slice(
+                                              0,
+                                              10,
+                                            )}
+                                          </div>
+                                        </td>
+                                        <td className={`num ${deltaClass}`}>
+                                          {period.total_delta > 0 ? "+" : ""}
+                                          {formatNumber(period.total_delta)}
+                                        </td>
+                                        <td className="num">
+                                          {period.pct_revision === null
+                                            ? "—"
+                                            : `${period.pct_revision > 0 ? "+" : ""}${formatNumber(period.pct_revision)}%`}
+                                        </td>
+                                        <td className="num">
+                                          {period.revision_count}
+                                        </td>
+                                      </tr>
+                                      {isExpanded ? (
+                                        <tr className="matrix-detail-row">
+                                          <td colSpan={6}>
+                                            <div className="matrix-detail">
+                                              <div className="matrix-detail-title">
+                                                Historial de publicaciones para{" "}
+                                                {period.obs_date} (
+                                                {period.vintages.length}{" "}
+                                                snapshots)
+                                              </div>
+                                              <table className="revision-table matrix-subtable">
+                                                <thead>
+                                                  <tr>
+                                                    <th>Publicado</th>
+                                                    <th className="num">
+                                                      Valor
+                                                    </th>
+                                                    <th className="num">
+                                                      Δ anterior
+                                                    </th>
+                                                    <th className="num">
+                                                      Δ vs 1ª
+                                                    </th>
+                                                  </tr>
+                                                </thead>
+                                                <tbody>
+                                                  {period.vintages.map(
+                                                    (snap) => (
+                                                      <tr
+                                                        key={snap.published_at}
+                                                      >
+                                                        <td>
+                                                          {snap.published_at.slice(
+                                                            0,
+                                                            10,
+                                                          )}
+                                                        </td>
+                                                        <td className="num">
+                                                          {formatNumber(
+                                                            snap.value,
+                                                          )}
+                                                        </td>
+                                                        <td
+                                                          className={`num ${
+                                                            snap.delta_from_previous ===
+                                                              null ||
+                                                            snap.delta_from_previous ===
+                                                              0
+                                                              ? ""
+                                                              : snap.delta_from_previous >
+                                                                  0
+                                                                ? "pos"
+                                                                : "neg"
+                                                          }`}
+                                                        >
+                                                          {snap.delta_from_previous ===
+                                                          null
+                                                            ? "—"
+                                                            : `${snap.delta_from_previous > 0 ? "+" : ""}${formatNumber(snap.delta_from_previous)}`}
+                                                        </td>
+                                                        <td
+                                                          className={`num ${
+                                                            snap.delta_from_first ===
+                                                            0
+                                                              ? ""
+                                                              : snap.delta_from_first >
+                                                                  0
+                                                                ? "pos"
+                                                                : "neg"
+                                                          }`}
+                                                        >
+                                                          {snap.delta_from_first >
+                                                          0
+                                                            ? "+"
+                                                            : ""}
+                                                          {formatNumber(
+                                                            snap.delta_from_first,
+                                                          )}
+                                                        </td>
+                                                      </tr>
+                                                    ),
+                                                  )}
+                                                </tbody>
+                                              </table>
+                                            </div>
+                                          </td>
+                                        </tr>
+                                      ) : null}
+                                    </Fragment>
+                                  );
+                                })}
+                              </tbody>
+                            </table>
+                          </div>
+                          <div className="matrix-footer">
+                            <span className="sub">
+                              Mostrando {displayedMatrixPeriods.length} de{" "}
+                              {filteredMatrixPeriods.length} períodos. API:{" "}
+                              <code className="inline-code">
+                                /api/series/{selectedId}/revisions
+                              </code>{" "}
+                              · MCP:{" "}
+                              <code className="inline-code">get_revisions</code>
+                              .
+                            </span>
+                            {filteredMatrixPeriods.length > 25 ? (
+                              <button
+                                type="button"
+                                className="chip-btn"
+                                onClick={() =>
+                                  setShowAllMatrixRows((all) => !all)
+                                }
+                              >
+                                {showAllMatrixRows
+                                  ? "Mostrar 25"
+                                  : `Mostrar todos (${filteredMatrixPeriods.length})`}
+                              </button>
+                            ) : null}
+                          </div>
+                        </>
+                      ) : null}
+                    </>
+                  )}
+                </div>
               </div>
 
               <div className="query-bar">
                 <div className="query-bar-head">
-                  <span>Reproducir esta vista</span>
+                  <span>Reproducir y exportar esta vista</span>
                   <div className="revision-actions">
+                    <a
+                      className="chip-btn"
+                      href={exportCsvUrl}
+                      download
+                    >
+                      Descargar CSV
+                    </a>
+                    <a
+                      className="chip-btn"
+                      href={exportJsonUrl}
+                      download
+                    >
+                      Descargar JSON
+                    </a>
                     <button
                       type="button"
                       className="chip-btn"
