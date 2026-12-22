@@ -10,6 +10,7 @@ export async function GET() {
     description:
       "Point-in-time (vintage) macroeconomic data for Chile. Open, no authentication required.",
     docs: "https://github.com/alonsoburon/vintage#api",
+    openapi: "/api/openapi.json",
     mcp: "/api/mcp",
     mcp_tools: [
       "list_series",
@@ -29,29 +30,40 @@ export async function GET() {
     endpoints: [
       {
         method: "GET",
+        path: "/api/openapi.json",
+        description: "OpenAPI 3.1.0 JSON specification for the REST and MCP API.",
+      },
+      {
+        method: "GET",
         path: "/api/health",
         description: "Service and database health.",
       },
       {
         method: "GET",
-        path: "/api/series",
-        description: "List series. Use ?q= to search by id, name or source.",
+        path: "/api/v1/series",
+        description: "List series (also at /api/series). Use ?q= to search by id, name or source.",
       },
       {
         method: "GET",
-        path: "/api/series/{id}",
-        description: "Series metadata plus its latest observations.",
+        path: "/api/v1/series/{id}",
+        description: "Series metadata plus its latest observations (also at /api/series/{id}).",
       },
       {
         method: "GET",
-        path: "/api/series/{id}/observations",
+        path: "/api/v1/series/{id}/observations",
         description:
-          "Observations. Query params: from, to, as_of, history, limit, offset, format (json|csv).",
+          "Observations (also at /api/series/{id}/observations). Query params: from, to, as_of, history, limit, offset, format (json|csv).",
       },
       {
         method: "GET",
-        path: "/api/series/{id}/vintages",
-        description: "Every publication date (vintage) archived for the series.",
+        path: "/api/v1/series/{id}/vintages",
+        description: "Every publication date (vintage) archived for the series (also at /api/series/{id}/vintages).",
+      },
+      {
+        method: "GET",
+        path: "/api/v1/series/{id}/export",
+        description:
+          "Bulk download as CSV or JSON attachment. Query params: format (json|csv), as_of, from, to, history, limit, offset.",
       },
     ],
   });
