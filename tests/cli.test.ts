@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   buildApiUrl,
   diffObservations,
+  formatRevisionTable,
   parseCliArgs,
   runCli,
 } from "../bin/vintage.mjs";
@@ -56,6 +57,58 @@ describe("CLI argument parsing", () => {
     expect(() => parseCliArgs(["obs", "ipc", "--bogus"])).toThrow(/Unknown option/);
     expect(() => parseCliArgs(["obs", "ipc", "--as-of"])).toThrow(/Missing value/);
   });
+
+  it("parses revisions and export subcommands including table format", () => {
+    const rev = parseCliArgs([
+      "revisions",
+      "pib",
+      "--from",
+      "2024-01-01",
+      "--to",
+      "2024-12-31",
+      "--limit",
+      "250",
+      "--offset",
+      "5",
+      "--format",
+      "table",
+    ]);
+    expect(rev.command).toBe("revisions");
+    expect(rev.args).toEqual(["pib"]);
+    expect(rev.options).toMatchObject({
+      from: "2024-01-01",
+      to: "2024-12-31",
+      limit: 250,
+      offset: 5,
+      format: "table",
+    });
+
+    const exp = parseCliArgs([
+      "export",
+      "ipc",
+      "--format",
+      "csv",
+      "--as-of",
+      "2024-02-20",
+      "--from",
+      "2024-01-01",
+      "--to",
+      "2024-06-30",
+      "--history",
+      "--limit",
+      "500",
+    ]);
+    expect(exp.command).toBe("export");
+    expect(exp.args).toEqual(["ipc"]);
+    expect(exp.options).toMatchObject({
+      format: "csv",
+      asOf: "2024-02-20",
+      from: "2024-01-01",
+      to: "2024-06-30",
+      history: true,
+      limit: 500,
+    });
+  });
 });
 
 describe("buildApiUrl", () => {
@@ -85,6 +138,114 @@ describe("buildApiUrl", () => {
     ).toBe(
       "https://example.test/api/series/ipc/observations?as_of=2024-02-20&from=2024-01-01&history=true&format=csv&limit=50&offset=10",
     );
+    expect(
+      buildApiUrl("revisions", ["pib"], {
+        ...base,
+        from: "2024-01-01",
+        to: "2024-12-31",
+        limit: 100,
+        offset: 20,
+        format: "table",
+      }),
+    ).toBe(
+      "https://example.test/api/v1/series/pib/revisions?from=2024-01-01&to=2024-12-31&limit=100&offset=20",
+    );
+    expect(
+      buildApiUrl("export", ["ipc"], {
+        ...base,
+        format: "csv",
+        asOf: "2024-02-20",
+        from: "2024-01-01",
+        to: "2024-06-30",
+        limit: 500,
+        offset: 0,
+      }),
+    ).toBe(
+      "https://example.test/api/v1/series/ipc/export?format=csv&as_of=2024-02-20&from=2024-01-01&to=2024-06-30&limit=500&offset=0",
+    );
+    expect(
+      buildApiUrl("export", ["usd_clp"], {
+        ...base,
+        format: "json",
+        history: true,
+        limit: 1000,
+      }),
+    ).toBe(
+      "https://example.test/api/v1/series/usd_clp/export?history=true&limit=1000",
+    );
+  });
+
+  it("validates command-specific series_id and format constraints", () => {
+    const base = { baseUrl: "https://example.test/" };
+    expect(() => buildApiUrl("revisions", [], base)).toThrow(/series_id/);
+    expect(() => buildApiUrl("export", [], base)).toThrow(/series_id/);
+    expect(() => buildApiUrl("obs", ["ipc"], { ...base, format: "table" })).toThrow(
+      /format/,
+    );
+    expect(() =>
+      buildApiUrl("revisions", ["pib"], { ...base, format: "csv" }),
+    ).toThrow(/format/);
+    expect(() =>
+      buildApiUrl("export", ["ipc"], { ...base, format: "table" }),
+    ).toThrow(/format/);
+  });
+});
+
+describe("formatRevisionTable", () => {
+  it("renders series header, summary, and aligned period rows", () => {
+    const table = formatRevisionTable({
+      series: { id: "pib", unit: "CLP" },
+      summary: {
+        period_count: 2,
+        revised_period_count: 1,
+        vintage_count: 3,
+        total_revisions: 1,
+      },
+      periods: [
+        {
+          obs_date: "2024-01-01",
+          first_release: { published_at: "2024-05-18T00:00:00.000Z", value: 100 },
+          latest_release: { published_at: "2024-08-18T00:00:00.000Z", value: 105 },
+          total_delta: 5,
+          pct_revision: 5,
+          revision_count: 1,
+          revised: true,
+        },
+        {
+          obs_date: "2024-04-01",
+          first_release: { published_at: "2024-08-18T00:00:00.000Z", value: 0 },
+          latest_release: { published_at: "2024-08-18T00:00:00.000Z", value: 0 },
+          total_delta: 0,
+          pct_revision: null,
+          revision_count: 0,
+          revised: false,
+        },
+      ],
+    });
+    expect(table).toContain("Series: pib (CLP)");
+    expect(table).toContain("Periods: 2 | Revised: 1 | Vintages: 3 | Total revisions: 1");
+    expect(table).toContain("obs_date");
+    expect(table).toContain("2024-01-01");
+    expect(table).toContain("+5");
+    expect(table).toContain("+5.00%");
+    expect(table).toContain("2024-05-18");
+    expect(table).toContain("2024-08-18");
+    expect(table).toContain("—");
+  });
+
+  it("handles empty periods cleanly", () => {
+    const table = formatRevisionTable({
+      series: { id: "pib", unit: "CLP" },
+      summary: {
+        period_count: 0,
+        revised_period_count: 0,
+        vintage_count: 0,
+        total_revisions: 0,
+      },
+      periods: [],
+    });
+    expect(table).toContain("Series: pib (CLP)");
+    expect(table).toContain("No periods found.");
   });
 });
 
@@ -137,6 +298,82 @@ describe("runCli end-to-end against HTTP server", () => {
               ];
         res.writeHead(200, { "content-type": "application/json" });
         res.end(JSON.stringify({ series: { id: "ipc", unit: "%" }, observations }));
+        return;
+      }
+      if (url.pathname === "/api/v1/series/pib/revisions") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            series: { id: "pib", unit: "miles de millones CLP" },
+            from: url.searchParams.get("from"),
+            to: url.searchParams.get("to"),
+            limit: Number(url.searchParams.get("limit") ?? 5000),
+            offset: Number(url.searchParams.get("offset") ?? 0),
+            history_count: 2,
+            vintages: ["2024-05-18T00:00:00.000Z", "2024-08-18T00:00:00.000Z"],
+            periods: [
+              {
+                obs_date: "2024-01-01",
+                first_release: {
+                  published_at: "2024-05-18T00:00:00.000Z",
+                  value: 100,
+                },
+                latest_release: {
+                  published_at: "2024-08-18T00:00:00.000Z",
+                  value: 105,
+                },
+                total_delta: 5,
+                pct_revision: 5,
+                revision_count: 1,
+                revised: true,
+              },
+            ],
+            summary: {
+              period_count: 1,
+              revised_period_count: 1,
+              vintage_count: 2,
+              total_revisions: 1,
+              max_abs_delta: 5,
+              mean_abs_delta: 5,
+            },
+          }),
+        );
+        return;
+      }
+      if (url.pathname === "/api/v1/series/ipc/export") {
+        const format = url.searchParams.get("format") ?? "json";
+        if (format === "csv") {
+          res.writeHead(200, { "content-type": "text/csv; charset=utf-8" });
+          res.end(
+            "series_id,obs_date,value,published_at,source_url\nipc,2024-01-01,0.2,2024-02-05T00:00:00.000Z,\n",
+          );
+          return;
+        }
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            series: { id: "ipc", unit: "%" },
+            export: {
+              format: "json",
+              as_of: url.searchParams.get("as_of"),
+              from: url.searchParams.get("from"),
+              to: url.searchParams.get("to"),
+              history: url.searchParams.get("history") === "true",
+              limit: Number(url.searchParams.get("limit") ?? 20000),
+              offset: Number(url.searchParams.get("offset") ?? 0),
+              row_count: 1,
+            },
+            observations: [
+              {
+                series_id: "ipc",
+                obs_date: "2024-01-01",
+                value: 0.2,
+                published_at: "2024-02-05T00:00:00.000Z",
+                source_url: null,
+              },
+            ],
+          }),
+        );
         return;
       }
       res.writeHead(404, { "content-type": "application/json" });
@@ -200,9 +437,106 @@ describe("runCli end-to-end against HTTP server", () => {
     expect(err4.read()).toContain("HTTP 404");
   });
 
+  it("executes revisions (json & table) and export (csv & json) against HTTP server", async () => {
+    const revJsonOut = createBuffer();
+    const revJsonErr = createBuffer();
+    const revJsonCode = await runCli(
+      [
+        "revisions",
+        "pib",
+        "--from",
+        "2024-01-01",
+        "--to",
+        "2024-12-31",
+        "--limit",
+        "100",
+        "--offset",
+        "2",
+        "--format",
+        "json",
+        "--base-url",
+        baseUrl,
+      ],
+      { stdout: revJsonOut.stream, stderr: revJsonErr.stream },
+    );
+    expect(revJsonCode).toBe(0);
+    const revPayload = JSON.parse(revJsonOut.read());
+    expect(revPayload.series.id).toBe("pib");
+    expect(revPayload.from).toBe("2024-01-01");
+    expect(revPayload.to).toBe("2024-12-31");
+    expect(revPayload.limit).toBe(100);
+    expect(revPayload.offset).toBe(2);
+    expect(revPayload.periods[0].total_delta).toBe(5);
+
+    const revTableOut = createBuffer();
+    const revTableErr = createBuffer();
+    const revTableCode = await runCli(
+      ["revisions", "pib", "--format", "table", "--base-url", baseUrl],
+      { stdout: revTableOut.stream, stderr: revTableErr.stream },
+    );
+    expect(revTableCode).toBe(0);
+    expect(revTableOut.read()).toContain("Series: pib (miles de millones CLP)");
+    expect(revTableOut.read()).toContain("2024-01-01");
+    expect(revTableOut.read()).toContain("+5.00%");
+
+    const expCsvOut = createBuffer();
+    const expCsvErr = createBuffer();
+    const expCsvCode = await runCli(
+      [
+        "export",
+        "ipc",
+        "--format",
+        "csv",
+        "--as-of",
+        "2024-02-20",
+        "--base-url",
+        baseUrl,
+      ],
+      { stdout: expCsvOut.stream, stderr: expCsvErr.stream },
+    );
+    expect(expCsvCode).toBe(0);
+    expect(expCsvOut.read()).toContain(
+      "series_id,obs_date,value,published_at,source_url",
+    );
+    expect(expCsvOut.read()).toContain("ipc,2024-01-01,0.2");
+
+    const expJsonOut = createBuffer();
+    const expJsonErr = createBuffer();
+    const expJsonCode = await runCli(
+      [
+        "export",
+        "ipc",
+        "--format",
+        "json",
+        "--history",
+        "--limit",
+        "50",
+        "--from",
+        "2024-01-01",
+        "--to",
+        "2024-06-30",
+        "--base-url",
+        baseUrl,
+      ],
+      { stdout: expJsonOut.stream, stderr: expJsonErr.stream },
+    );
+    expect(expJsonCode).toBe(0);
+    const expPayload = JSON.parse(expJsonOut.read());
+    expect(expPayload.export).toMatchObject({
+      format: "json",
+      history: true,
+      limit: 50,
+      from: "2024-01-01",
+      to: "2024-06-30",
+      row_count: 1,
+    });
+  });
+
   it("prints help text and exits 0 when invoked as a standalone binary", async () => {
     const { stdout } = await execFileAsync(process.execPath, [CLI_PATH, "--help"]);
     expect(stdout).toContain("vintage — point-in-time macroeconomic data CLI");
     expect(stdout).toContain("compare <series_id>");
+    expect(stdout).toContain("revisions <series_id>");
+    expect(stdout).toContain("export <series_id>");
   });
 });

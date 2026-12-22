@@ -174,6 +174,9 @@ node bin/vintage.mjs obs imacec --as-of 2025-06-30
 node bin/vintage.mjs obs usd_clp --from 2025-01-01 --format csv
 node bin/vintage.mjs vintages ipc
 node bin/vintage.mjs compare ipc --as-of 2024-02-20
+node bin/vintage.mjs revisions pib --from 2024-01-01 --format table
+node bin/vintage.mjs export ipc --format csv --as-of 2024-02-20
+node bin/vintage.mjs export usd_clp --history --format json
 ```
 
 Target a self-hosted instance with `--base-url http://localhost:3000` or the
