@@ -43,7 +43,8 @@ export async function GET() {
       {
         method: "GET",
         path: "/api/v1/series",
-        description: "List series (also at /api/series). Use ?q= to search by id, name or source.",
+        description:
+          "List series (also at /api/series). Query params: source, frequency (daily|weekly|monthly|quarterly|annual), q (search by id, name, description or source).",
       },
       {
         method: "GET",

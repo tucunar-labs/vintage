@@ -151,14 +151,78 @@ describe("CLI argument parsing", () => {
       parseCliArgs(["compare-series", "ipc", "imacec", "--normalize", "zscore"]),
     ).toThrow(/normalize/);
   });
+
+  it("parses list/series/search catalog filter flags and validates --frequency", () => {
+    const parsed = parseCliArgs([
+      "series",
+      "--source",
+      "bcch",
+      "--frequency=MONTHLY",
+      "--q",
+      "actividad",
+    ]);
+    expect(parsed.command).toBe("series");
+    expect(parsed.args).toEqual([]);
+    expect(parsed.options).toMatchObject({
+      source: "bcch",
+      frequency: "monthly",
+      q: "actividad",
+    });
+
+    const listParsed = parseCliArgs([
+      "list",
+      "--source=ine",
+      "--frequency",
+      "monthly",
+    ]);
+    expect(listParsed.command).toBe("list");
+    expect(listParsed.options).toMatchObject({
+      source: "ine",
+      frequency: "monthly",
+      q: null,
+    });
+
+    expect(() =>
+      parseCliArgs(["series", "--frequency", "biweekly"]),
+    ).toThrow(/frequency/);
+    expect(() => parseCliArgs(["list", "--source"])).toThrow(/Missing value/);
+  });
 });
 
 describe("buildApiUrl", () => {
   it("builds URLs for all REST commands", () => {
     const base = { baseUrl: "https://example.test/" };
     expect(buildApiUrl("list", [], base)).toBe("https://example.test/api/series");
+    expect(buildApiUrl("series", [], base)).toBe("https://example.test/api/series");
+    expect(
+      buildApiUrl("series", [], {
+        ...base,
+        source: " bcch ",
+        frequency: "MONTHLY",
+        q: "actividad",
+      }),
+    ).toBe(
+      "https://example.test/api/series?source=bcch&frequency=monthly&q=actividad",
+    );
+    expect(
+      buildApiUrl("list", [], {
+        ...base,
+        source: "ine",
+        frequency: "   ",
+        q: " ",
+      }),
+    ).toBe("https://example.test/api/series?source=ine");
     expect(buildApiUrl("search", ["ipc", "mensual"], base)).toBe(
       "https://example.test/api/series?q=ipc+mensual",
+    );
+    expect(
+      buildApiUrl("search", ["chile"], {
+        ...base,
+        source: "bcch",
+        frequency: "quarterly",
+      }),
+    ).toBe(
+      "https://example.test/api/series?source=bcch&frequency=quarterly&q=chile",
     );
     expect(buildApiUrl("get", ["usd_clp"], base)).toBe(
       "https://example.test/api/series/usd_clp",
@@ -265,6 +329,9 @@ describe("buildApiUrl", () => {
     expect(() =>
       buildApiUrl("export", ["ipc"], { ...base, format: "table" }),
     ).toThrow(/format/);
+    expect(() =>
+      buildApiUrl("series", [], { ...base, frequency: "hourly" }),
+    ).toThrow(/frequency/);
   });
 });
 
@@ -418,7 +485,17 @@ describe("runCli end-to-end against HTTP server", () => {
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
       if (url.pathname === "/api/series") {
         res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify({ count: 1, series: [{ id: "ipc", unit: "%" }] }));
+        res.end(
+          JSON.stringify({
+            count: 1,
+            series: [{ id: "ipc", unit: "%" }],
+            query: {
+              source: url.searchParams.get("source"),
+              frequency: url.searchParams.get("frequency"),
+              q: url.searchParams.get("q"),
+            },
+          }),
+        );
         return;
       }
       if (url.pathname === "/api/series/ipc/observations") {
@@ -592,6 +669,38 @@ describe("runCli end-to-end against HTTP server", () => {
     });
     expect(code1).toBe(0);
     expect(JSON.parse(out1.read()).series[0].id).toBe("ipc");
+
+    const seriesOut = createBuffer();
+    const seriesErr = createBuffer();
+    const seriesCode = await runCli(
+      [
+        "series",
+        "--source",
+        "bcch",
+        "--frequency",
+        "monthly",
+        "--q",
+        "actividad",
+        "--base-url",
+        baseUrl,
+      ],
+      { stdout: seriesOut.stream, stderr: seriesErr.stream },
+    );
+    expect(seriesCode).toBe(0);
+    expect(JSON.parse(seriesOut.read()).query).toEqual({
+      source: "bcch",
+      frequency: "monthly",
+      q: "actividad",
+    });
+
+    const badFreqOut = createBuffer();
+    const badFreqErr = createBuffer();
+    const badFreqCode = await runCli(
+      ["series", "--frequency", "hourly", "--base-url", baseUrl],
+      { stdout: badFreqOut.stream, stderr: badFreqErr.stream },
+    );
+    expect(badFreqCode).toBe(1);
+    expect(badFreqErr.read()).toContain("frequency");
 
     const out2 = createBuffer();
     const err2 = createBuffer();

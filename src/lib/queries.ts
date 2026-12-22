@@ -1,3 +1,4 @@
+import { escapeLikePattern, type SeriesCatalogFilters } from "./catalog";
 import { normalizeAsOf } from "./dates";
 import type { Sql } from "./db";
 import type {
@@ -32,7 +33,16 @@ export async function upsertSeries(sql: Sql, series: SeriesRecord): Promise<void
   `;
 }
 
-export async function listSeries(sql: Sql): Promise<SeriesSummary[]> {
+export async function listSeries(
+  sql: Sql,
+  filters?: SeriesCatalogFilters,
+): Promise<SeriesSummary[]> {
+  const source = filters?.source?.trim() || null;
+  const frequency = filters?.frequency ?? null;
+  const q = filters?.q?.trim() || null;
+  const sourcePattern = source ? `%${escapeLikePattern(source)}%` : null;
+  const qPattern = q ? `%${escapeLikePattern(q)}%` : null;
+
   return sql<SeriesSummary[]>`
     SELECT
       s.id,
@@ -48,6 +58,26 @@ export async function listSeries(sql: Sql): Promise<SeriesSummary[]> {
       max(o.published_at)::text AS last_published_at
     FROM series s
     LEFT JOIN observations o ON o.series_id = s.id
+    WHERE TRUE
+      ${frequency ? sql`AND lower(s.frequency) = ${frequency}` : sql``}
+      ${
+        sourcePattern
+          ? sql`AND (
+              s.source ILIKE ${sourcePattern}
+              OR COALESCE(s.metadata->>'institution', '') ILIKE ${sourcePattern}
+            )`
+          : sql``
+      }
+      ${
+        qPattern
+          ? sql`AND (
+              s.id ILIKE ${qPattern}
+              OR s.name ILIKE ${qPattern}
+              OR s.source ILIKE ${qPattern}
+              OR COALESCE(s.metadata->>'description', '') ILIKE ${qPattern}
+            )`
+          : sql``
+      }
     GROUP BY s.id
     ORDER BY s.id
   `;
@@ -81,29 +111,9 @@ export async function getSeries(
 export async function searchSeries(
   sql: Sql,
   query: string,
+  filters: Omit<SeriesCatalogFilters, "q"> = {},
 ): Promise<SeriesSummary[]> {
-  const pattern = `%${query.replace(/[%_]/g, (match) => `\\${match}`)}%`;
-  return sql<SeriesSummary[]>`
-    SELECT
-      s.id,
-      s.name,
-      s.source,
-      s.unit,
-      s.frequency,
-      s.metadata,
-      count(o.series_id)::int AS observations,
-      count(DISTINCT o.published_at)::int AS vintages,
-      min(o.obs_date)::text AS first_obs,
-      max(o.obs_date)::text AS last_obs,
-      max(o.published_at)::text AS last_published_at
-    FROM series s
-    LEFT JOIN observations o ON o.series_id = s.id
-    WHERE s.id ILIKE ${pattern}
-       OR s.name ILIKE ${pattern}
-       OR s.source ILIKE ${pattern}
-    GROUP BY s.id
-    ORDER BY s.id
-  `;
+  return listSeries(sql, { ...filters, q: query });
 }
 
 interface ObservationRow {

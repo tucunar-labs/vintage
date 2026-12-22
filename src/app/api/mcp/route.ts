@@ -1,5 +1,11 @@
 import { createMcpHandler } from "mcp-handler";
 import { z } from "zod";
+import {
+  filterSeries,
+  hasSeriesFilters,
+  parseSeriesFilters,
+  VALID_FREQUENCIES,
+} from "@/lib/catalog";
 import { compareObservations } from "@/lib/compare";
 import { normalizeAsOf } from "@/lib/dates";
 import { getDb } from "@/lib/db";
@@ -38,12 +44,54 @@ const handler = createMcpHandler(
       {
         title: "List series",
         description:
-          "List every macroeconomic series archived in vintage, with coverage and vintage counts.",
-        inputSchema: z.object({}),
+          "List macroeconomic series archived in vintage, with coverage and vintage counts. Optionally filter by source, frequency, or free-text query q (case-insensitive substring match on id, name, description, or source).",
+        inputSchema: z.object({
+          source: z
+            .string()
+            .optional()
+            .describe(
+              "Filter by source or institution (case-insensitive substring, e.g. 'bcch', 'ine')",
+            ),
+          frequency: z
+            .enum(VALID_FREQUENCIES)
+            .optional()
+            .describe("Filter by observation frequency"),
+          q: z
+            .string()
+            .optional()
+            .describe(
+              "Case-insensitive substring search matching id, name, description, or source",
+            ),
+        }),
       },
-      async () => {
-        const series = await listSeries(getDb());
-        return text({ count: series.length, series });
+      async ({ source, frequency, q }) => {
+        const parsed = parseSeriesFilters({ source, frequency, q });
+        if (!parsed.ok) {
+          return {
+            content: [{ type: "text" as const, text: parsed.error }],
+            isError: true,
+          };
+        }
+        try {
+          const sql = getDb();
+          const filters = parsed.value;
+          const hasFilters = hasSeriesFilters(filters);
+          const rawSeries = hasFilters
+            ? await listSeries(sql, filters)
+            : await listSeries(sql);
+          const series = hasFilters ? filterSeries(rawSeries, filters) : rawSeries;
+          return text({ count: series.length, series });
+        } catch (error) {
+          return {
+            content: [
+              {
+                type: "text" as const,
+                text: error instanceof Error ? error.message : String(error),
+              },
+            ],
+            isError: true,
+          };
+        }
       },
     );
 
@@ -51,9 +99,20 @@ const handler = createMcpHandler(
       "search_series",
       {
         title: "Search series",
-        description: "Search series by id, name or source (case-insensitive).",
+        description:
+          "Search series by id, name, description or source (case-insensitive), optionally filtered by source or frequency.",
         inputSchema: z.object({
           query: z.string().min(1).describe("Free-text search term, e.g. 'ipc'"),
+          source: z
+            .string()
+            .optional()
+            .describe(
+              "Filter by source or institution (case-insensitive substring, e.g. 'bcch', 'ine')",
+            ),
+          frequency: z
+            .enum(VALID_FREQUENCIES)
+            .optional()
+            .describe("Filter by observation frequency"),
           limit: z
             .number()
             .int()
@@ -63,10 +122,38 @@ const handler = createMcpHandler(
             .describe("Maximum number of matches (default 10)"),
         }),
       },
-      async ({ query, limit }) => {
-        const matches = await searchSeries(getDb(), query);
-        const max = limit ?? 10;
-        return text({ count: Math.min(matches.length, max), series: matches.slice(0, max) });
+      async ({ query, source, frequency, limit }) => {
+        const parsed = parseSeriesFilters({ source, frequency, q: query });
+        if (!parsed.ok) {
+          return {
+            content: [{ type: "text" as const, text: parsed.error }],
+            isError: true,
+          };
+        }
+        try {
+          const sql = getDb();
+          const filters = parsed.value;
+          const rawMatches = await searchSeries(sql, filters.q ?? query, {
+            source: filters.source,
+            frequency: filters.frequency,
+          });
+          const matches = filterSeries(rawMatches, filters);
+          const max = limit ?? 10;
+          return text({
+            count: Math.min(matches.length, max),
+            series: matches.slice(0, max),
+          });
+        } catch (error) {
+          return {
+            content: [
+              {
+                type: "text" as const,
+                text: error instanceof Error ? error.message : String(error),
+              },
+            ],
+            isError: true,
+          };
+        }
       },
     );
 

@@ -10,8 +10,9 @@ Usage:
   vintage <command> [arguments] [options]
 
 Commands:
-  list                        List all archived macroeconomic series
-  search <query>              Search series by id, name, or source
+  list                        List all archived macroeconomic series (alias: series)
+  series                      List or filter archived macroeconomic series
+  search <query>              Search series by id, name, description, or source
   get <series_id>             Show metadata and latest observations for a series
   obs <series_id>             Query observations (point-in-time or full history)
   vintages <series_id>        List every archived publication date for a series
@@ -23,6 +24,9 @@ Commands:
 
 Options:
   --base-url <url>            API base URL (env: VINTAGE_BASE_URL, default: ${DEFAULT_BASE_URL})
+  --source <name>             Filter catalog by source or institution (list / series / search)
+  --frequency <freq>          Filter catalog by frequency: daily|weekly|monthly|quarterly|annual
+  --q <query>                 Filter catalog by id, name, description, or source (list / series)
   --as-of <date|timestamp>    Point-in-time cutoff for obs / compare / compare-series / export
   --to-as-of <date|timestamp> Reference cutoff for compare (default: latest revision)
   --from <YYYY-MM-DD>         Lower bound on reference period
@@ -37,6 +41,7 @@ Options:
 
 Examples:
   vintage list
+  vintage series --source bcch --frequency monthly --q actividad
   vintage search ipc
   vintage obs imacec --as-of 2025-06-30
   vintage obs usd_clp --from 2025-01-01 --format csv
@@ -51,6 +56,9 @@ Examples:
 
 const VALUE_FLAGS = new Set([
   "--base-url",
+  "--source",
+  "--frequency",
+  "--q",
   "--as-of",
   "--to-as-of",
   "--from",
@@ -64,10 +72,27 @@ const VALUE_FLAGS = new Set([
 
 const BOOLEAN_FLAGS = new Set(["--history", "--help", "-h"]);
 const VALID_FORMATS = new Set(["json", "csv", "table"]);
+const VALID_FREQUENCIES = new Set([
+  "daily",
+  "weekly",
+  "monthly",
+  "quarterly",
+  "annual",
+]);
 const VALID_ALIGN_MODES = new Set(["union", "intersection"]);
 const VALID_NORMALIZE_MODES = new Set(["none", "index100"]);
 const MIN_COMPARE_SERIES = 2;
 const MAX_COMPARE_SERIES = 5;
+
+function normalizeFrequency(value) {
+  const normalized = value.trim().toLowerCase();
+  if (!VALID_FREQUENCIES.has(normalized)) {
+    throw new Error(
+      `Invalid --frequency '${value}' (expected one of: ${Array.from(VALID_FREQUENCIES).join(", ")})`,
+    );
+  }
+  return normalized;
+}
 
 /**
  * Parses CLI argv tokens into a command, positional args, and options.
@@ -76,6 +101,9 @@ export function parseCliArgs(argv) {
   const positionals = [];
   const options = {
     baseUrl: process.env.VINTAGE_BASE_URL || DEFAULT_BASE_URL,
+    source: null,
+    frequency: null,
+    q: null,
     asOf: null,
     toAsOf: null,
     from: null,
@@ -114,6 +142,15 @@ export function parseCliArgs(argv) {
       switch (flag) {
         case "--base-url":
           options.baseUrl = value;
+          break;
+        case "--source":
+          options.source = value;
+          break;
+        case "--frequency":
+          options.frequency = normalizeFrequency(value);
+          break;
+        case "--q":
+          options.q = value;
           break;
         case "--as-of":
           options.asOf = value;
@@ -210,6 +247,19 @@ function parseCompareSeriesArgs(args) {
   return ids;
 }
 
+function applySeriesFilters(url, options) {
+  const source = options.source?.trim();
+  if (source) url.searchParams.set("source", source);
+  if (options.frequency !== null && options.frequency !== undefined) {
+    const rawFrequency = String(options.frequency).trim();
+    if (rawFrequency) {
+      url.searchParams.set("frequency", normalizeFrequency(rawFrequency));
+    }
+  }
+  const q = options.q?.trim();
+  if (q) url.searchParams.set("q", q);
+}
+
 /**
  * Builds the REST API URL for a given CLI command.
  */
@@ -218,11 +268,19 @@ export function buildApiUrl(command, args, options) {
 
   switch (command) {
     case "list":
-      return `${base}/api/series`;
+    case "series": {
+      const url = new URL(`${base}/api/series`);
+      applySeriesFilters(url, options);
+      return url.toString();
+    }
     case "search": {
       const query = args.join(" ").trim();
       if (!query) throw new Error("search requires a <query> argument");
       const url = new URL(`${base}/api/series`);
+      applySeriesFilters(url, {
+        source: options.source,
+        frequency: options.frequency,
+      });
       url.searchParams.set("q", query);
       return url.toString();
     }

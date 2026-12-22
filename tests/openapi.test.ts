@@ -87,6 +87,14 @@ describe("buildOpenApiSpec", () => {
     expect(spec.paths["/api/v1/series/{id}/revisions"]).toHaveProperty("get");
     expect(spec.paths["/api/v1/series/{id}/export"]).toHaveProperty("get");
     expect(spec.paths["/api/v1/compare"]).toHaveProperty("get");
+
+    const listSeriesOp = spec.paths["/api/v1/series"].get as {
+      parameters?: Array<{ name: string; in: string }>;
+      responses?: Record<string, unknown>;
+    };
+    const paramNames = (listSeriesOp.parameters ?? []).map((p) => p.name);
+    expect(paramNames).toEqual(expect.arrayContaining(["source", "frequency", "q"]));
+    expect(listSeriesOp.responses).toHaveProperty("400");
   });
 
   it("resolves every internal $ref pointer", () => {
