@@ -16,16 +16,18 @@ Commands:
   obs <series_id>             Query observations (point-in-time or full history)
   vintages <series_id>        List every archived publication date for a series
   compare <series_id>         Compare revisions between --as-of and --to-as-of (or latest)
+  revisions <series_id>       Show the revision triangle matrix for a series
+  export <series_id>          Export bulk observations (CSV or JSON)
   help                        Show this help message
 
 Options:
   --base-url <url>            API base URL (env: VINTAGE_BASE_URL, default: ${DEFAULT_BASE_URL})
-  --as-of <date|timestamp>    Point-in-time cutoff for obs / compare
+  --as-of <date|timestamp>    Point-in-time cutoff for obs / compare / export
   --to-as-of <date|timestamp> Reference cutoff for compare (default: latest revision)
   --from <YYYY-MM-DD>         Lower bound on reference period
   --to <YYYY-MM-DD>           Upper bound on reference period
-  --history                   Return all archived vintage rows (obs)
-  --format <json|csv>         Output format for obs (default: json)
+  --history                   Return all archived vintage rows (obs / export)
+  --format <json|csv|table>   Output format (obs/export: json|csv; revisions: json|table; default: json)
   --limit <n>                 Maximum rows per request
   --offset <n>                Pagination offset
   -h, --help                  Show this help message
@@ -37,6 +39,9 @@ Examples:
   vintage obs usd_clp --from 2025-01-01 --format csv
   vintage vintages ipc
   vintage compare ipc --as-of 2024-02-20
+  vintage revisions pib --from 2024-01-01 --format table
+  vintage export ipc --format csv --as-of 2024-02-20
+  vintage export usd_clp --history --format json
 `;
 
 const VALUE_FLAGS = new Set([
@@ -51,6 +56,7 @@ const VALUE_FLAGS = new Set([
 ]);
 
 const BOOLEAN_FLAGS = new Set(["--history", "--help", "-h"]);
+const VALID_FORMATS = new Set(["json", "csv", "table"]);
 
 /**
  * Parses CLI argv tokens into a command, positional args, and options.
@@ -109,8 +115,10 @@ export function parseCliArgs(argv) {
           options.to = value;
           break;
         case "--format":
-          if (value !== "json" && value !== "csv") {
-            throw new Error(`Invalid --format '${value}' (expected 'json' or 'csv')`);
+          if (!VALID_FORMATS.has(value)) {
+            throw new Error(
+              `Invalid --format '${value}' (expected 'json', 'csv', or 'table')`,
+            );
           }
           options.format = value;
           break;
@@ -179,6 +187,11 @@ export function buildApiUrl(command, args, options) {
     case "obs": {
       const id = args[0];
       if (!id) throw new Error("obs requires a <series_id> argument");
+      if (options.format && options.format !== "json" && options.format !== "csv") {
+        throw new Error(
+          `Invalid --format '${options.format}' for obs (expected 'json' or 'csv')`,
+        );
+      }
       const url = new URL(`${base}/api/series/${encodeURIComponent(id)}/observations`);
       if (options.asOf) url.searchParams.set("as_of", options.asOf);
       if (options.from) url.searchParams.set("from", options.from);
@@ -187,8 +200,55 @@ export function buildApiUrl(command, args, options) {
       if (options.format && options.format !== "json") {
         url.searchParams.set("format", options.format);
       }
-      if (options.limit !== null) url.searchParams.set("limit", String(options.limit));
-      if (options.offset !== null) url.searchParams.set("offset", String(options.offset));
+      if (options.limit !== null && options.limit !== undefined) {
+        url.searchParams.set("limit", String(options.limit));
+      }
+      if (options.offset !== null && options.offset !== undefined) {
+        url.searchParams.set("offset", String(options.offset));
+      }
+      return url.toString();
+    }
+    case "revisions": {
+      const id = args[0];
+      if (!id) throw new Error("revisions requires a <series_id> argument");
+      if (options.format && options.format !== "json" && options.format !== "table") {
+        throw new Error(
+          `Invalid --format '${options.format}' for revisions (expected 'table' or 'json')`,
+        );
+      }
+      const url = new URL(`${base}/api/v1/series/${encodeURIComponent(id)}/revisions`);
+      if (options.from) url.searchParams.set("from", options.from);
+      if (options.to) url.searchParams.set("to", options.to);
+      if (options.limit !== null && options.limit !== undefined) {
+        url.searchParams.set("limit", String(options.limit));
+      }
+      if (options.offset !== null && options.offset !== undefined) {
+        url.searchParams.set("offset", String(options.offset));
+      }
+      return url.toString();
+    }
+    case "export": {
+      const id = args[0];
+      if (!id) throw new Error("export requires a <series_id> argument");
+      if (options.format && options.format !== "json" && options.format !== "csv") {
+        throw new Error(
+          `Invalid --format '${options.format}' for export (expected 'csv' or 'json')`,
+        );
+      }
+      const url = new URL(`${base}/api/v1/series/${encodeURIComponent(id)}/export`);
+      if (options.format && options.format !== "json") {
+        url.searchParams.set("format", options.format);
+      }
+      if (options.asOf) url.searchParams.set("as_of", options.asOf);
+      if (options.from) url.searchParams.set("from", options.from);
+      if (options.to) url.searchParams.set("to", options.to);
+      if (options.history) url.searchParams.set("history", "true");
+      if (options.limit !== null && options.limit !== undefined) {
+        url.searchParams.set("limit", String(options.limit));
+      }
+      if (options.offset !== null && options.offset !== undefined) {
+        url.searchParams.set("offset", String(options.offset));
+      }
       return url.toString();
     }
     default:
@@ -275,6 +335,124 @@ export function diffObservations(
       revisions.length > 0 ? round(sumAbsDelta / revisions.length, 6) : null,
     revisions,
   };
+}
+
+function formatNumber(value, decimals = 6) {
+  if (value === null || value === undefined || Number.isNaN(Number(value))) {
+    return "—";
+  }
+  const rounded = round(Number(value), decimals);
+  return String(Object.is(rounded, -0) ? 0 : rounded);
+}
+
+function formatSignedNumber(value, decimals = 6) {
+  if (value === null || value === undefined || Number.isNaN(Number(value))) {
+    return "—";
+  }
+  const rounded = round(Number(value), decimals);
+  const normalized = Object.is(rounded, -0) ? 0 : rounded;
+  return normalized > 0 ? `+${normalized}` : String(normalized);
+}
+
+function formatPct(value) {
+  if (value === null || value === undefined || Number.isNaN(Number(value))) {
+    return "—";
+  }
+  const rounded = round(Number(value), 2);
+  const normalized = Object.is(rounded, -0) ? 0 : rounded;
+  const prefix = normalized > 0 ? "+" : "";
+  return `${prefix}${normalized.toFixed(2)}%`;
+}
+
+function formatDateOnly(iso) {
+  if (!iso || typeof iso !== "string") return "—";
+  return iso.slice(0, 10);
+}
+
+/**
+ * Formats a revision matrix API response as an aligned plain-text table.
+ * @param {{
+ *   series?: { id?: string; unit?: string | null };
+ *   periods?: Array<{
+ *     obs_date: string;
+ *     first_release?: { published_at?: string; value?: number };
+ *     latest_release?: { published_at?: string; value?: number };
+ *     total_delta?: number;
+ *     pct_revision?: number | null;
+ *     revision_count?: number;
+ *     revised?: boolean;
+ *   }>;
+ *   summary?: {
+ *     period_count?: number;
+ *     revised_period_count?: number;
+ *     vintage_count?: number;
+ *     total_revisions?: number;
+ *   };
+ * }} payload
+ */
+export function formatRevisionTable(payload) {
+  const lines = [];
+  const seriesId = payload?.series?.id;
+  const unit = payload?.series?.unit;
+  if (seriesId) {
+    lines.push(unit ? `Series: ${seriesId} (${unit})` : `Series: ${seriesId}`);
+  }
+
+  const summary = payload?.summary;
+  if (summary) {
+    lines.push(
+      `Periods: ${summary.period_count ?? 0} | Revised: ${summary.revised_period_count ?? 0} | Vintages: ${summary.vintage_count ?? 0} | Total revisions: ${summary.total_revisions ?? 0}`,
+    );
+  }
+
+  const periods = payload?.periods ?? [];
+  if (periods.length === 0) {
+    lines.push("No periods found.");
+    return `${lines.join("\n")}\n`;
+  }
+
+  const headers = [
+    "obs_date",
+    "first",
+    "latest",
+    "delta",
+    "pct",
+    "revs",
+    "first_pub",
+    "latest_pub",
+  ];
+  const rightAlign = new Set([1, 2, 3, 4, 5]);
+  const rows = periods.map((p) => [
+    p.obs_date,
+    formatNumber(p.first_release?.value),
+    formatNumber(p.latest_release?.value),
+    formatSignedNumber(p.total_delta),
+    formatPct(p.pct_revision),
+    String(p.revision_count ?? 0),
+    formatDateOnly(p.first_release?.published_at),
+    formatDateOnly(p.latest_release?.published_at),
+  ]);
+
+  const widths = headers.map((header, idx) =>
+    Math.max(header.length, ...rows.map((row) => row[idx].length)),
+  );
+
+  const formatRow = (cells) =>
+    cells
+      .map((cell, idx) =>
+        rightAlign.has(idx)
+          ? cell.padStart(widths[idx])
+          : cell.padEnd(widths[idx]),
+      )
+      .join("  ");
+
+  lines.push("");
+  lines.push(formatRow(headers));
+  lines.push(widths.map((w) => "-".repeat(w)).join("  "));
+  for (const row of rows) {
+    lines.push(formatRow(row));
+  }
+  return `${lines.join("\n")}\n`;
 }
 
 async function fetchOrThrow(url, fetchImpl) {
@@ -376,6 +554,11 @@ export async function runCli(
 
     const url = buildApiUrl(command, args, options);
     const response = await fetchOrThrow(url, fetchImpl);
+    if (command === "revisions" && options.format === "table") {
+      const payload = await response.json();
+      stdout.write(formatRevisionTable(payload));
+      return 0;
+    }
     const text = await response.text();
     stdout.write(text.endsWith("\n") ? text : `${text}\n`);
     return 0;
