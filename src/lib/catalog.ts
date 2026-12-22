@@ -131,3 +131,99 @@ export function filterSeries<T extends SeriesFilterable>(
   }
   return series.filter((item) => matchesSeriesFilters(item, filters));
 }
+
+export const FREQUENCY_LABELS: Record<Frequency, string> = {
+  daily: "Diaria",
+  weekly: "Semanal",
+  monthly: "Mensual",
+  quarterly: "Trimestral",
+  annual: "Anual",
+};
+
+/**
+ * Returns a fresh empty filter state for UI reset actions.
+ */
+export function createEmptySeriesFilters(): NormalizedSeriesFilters {
+  return { source: null, frequency: null, q: null };
+}
+
+/**
+ * Returns unique, trimmed, non-empty catalog sources sorted alphabetically
+ * (case-insensitive, Spanish locale).
+ */
+export function collectCatalogSources(
+  series: ReadonlyArray<{ source?: string | null }>,
+): string[] {
+  const seen = new Set<string>();
+  const sources: string[] = [];
+
+  for (const item of series) {
+    if (typeof item?.source !== "string") continue;
+    const trimmed = item.source.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    sources.push(trimmed);
+  }
+
+  return sources.sort((a, b) =>
+    a.localeCompare(b, "es", { sensitivity: "base" }),
+  );
+}
+
+/**
+ * Formats a human-readable frequency label for catalog filter controls.
+ */
+export function formatFrequencyLabel(frequency: Frequency): string {
+  return FREQUENCY_LABELS[frequency] ?? frequency;
+}
+
+/**
+ * Builds the visible-result counter label (`X de Y series`).
+ */
+export function formatCatalogCountLabel(visible: number, total: number): string {
+  const safeTotal = Math.max(0, total);
+  const safeVisible = Math.max(0, Math.min(visible, safeTotal));
+  return `${safeVisible} de ${safeTotal} ${safeTotal === 1 ? "serie" : "series"}`;
+}
+
+/**
+ * Returns human-readable descriptions for each active catalog filter.
+ */
+export function describeActiveSeriesFilters(
+  filters: SeriesCatalogFilters,
+): string[] {
+  const parts: string[] = [];
+  const q = filters.q?.trim();
+  const source = filters.source?.trim();
+
+  if (q) {
+    parts.push(`búsqueda “${q}”`);
+  }
+  if (filters.frequency) {
+    parts.push(`frecuencia ${formatFrequencyLabel(filters.frequency)}`);
+  }
+  if (source) {
+    parts.push(`fuente “${source}”`);
+  }
+
+  return parts;
+}
+
+/**
+ * Builds the empty-state copy when no catalog series are visible.
+ */
+export function buildCatalogEmptyMessage(
+  filters: SeriesCatalogFilters,
+  total: number,
+): string {
+  if (total <= 0) {
+    return "No hay series disponibles en el catálogo.";
+  }
+  const active = describeActiveSeriesFilters(filters);
+  if (active.length === 0) {
+    return "No se encontraron series.";
+  }
+  return `No se encontraron series para ${active.join(" · ")}.`;
+}
