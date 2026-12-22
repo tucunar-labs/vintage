@@ -123,13 +123,29 @@ export function buildOpenApiSpec(
           operationId: "listSeries",
           summary: "List or search series",
           description:
-            "Lists all archived macroeconomic series with coverage and vintage counts. Pass ?q= to filter by id, name, or source.",
+            "Lists all archived macroeconomic series with coverage and vintage counts. Filter by source, frequency, or free-text query q (case-insensitive substring match on id, name, description, or source).",
           parameters: [
+            {
+              name: "source",
+              in: "query",
+              required: false,
+              description:
+                "Case-insensitive substring filter matching series source or institution (e.g. 'bcch', 'ine', 'Banco Central de Chile').",
+              schema: { type: "string" },
+            },
+            {
+              name: "frequency",
+              in: "query",
+              required: false,
+              description: "Filter by observation frequency.",
+              schema: { $ref: "#/components/schemas/Frequency" },
+            },
             {
               name: "q",
               in: "query",
               required: false,
-              description: "Case-insensitive search term matching id, name, or source.",
+              description:
+                "Case-insensitive substring search term matching id, name, description, or source.",
               schema: { type: "string" },
             },
           ],
@@ -142,6 +158,7 @@ export function buildOpenApiSpec(
                 },
               },
             },
+            "400": { $ref: "#/components/responses/BadRequest" },
             "429": { $ref: "#/components/responses/TooManyRequests" },
             "500": { $ref: "#/components/responses/InternalError" },
           },
